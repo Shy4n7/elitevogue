@@ -13,7 +13,9 @@
     "dev:site": "npm run dev -w apps/site",
     "build": "npm run build -w apps/counter && npm run build -w apps/site",
     "test": "npm run test -w api",
-    "build:public": "npm run build && rm -rf api/public && mkdir -p api/public/counter && cp -r apps/site/dist/. api/public/ && cp -r apps/counter/dist/. api/public/counter/",
-    "deploy": "npm run build:public && npm run db:remote -w api && npm run deploy -w api"
+    "build:public": "npm run build -w apps/site && rm -rf api/public && mkdir -p api/public && cp -r apps/site/dist/. api/public/",
+    "deploy": "npm run build:public && npm run db:remote -w api && npm run deploy -w api",
+    "counter": "npm run build -w apps/counter && npm run local -w apps/counter",
+    "test:counter": "npm run test -w apps/counter"
   }
 }

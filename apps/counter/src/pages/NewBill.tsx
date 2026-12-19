@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, rupees, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
+import { api, rupees, isQueued, customerRef, type Queued, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
 import { CustomerPicker, ErrorText, Page, toast, useLoad } from '../ui';
 
 type Line = BillItem & { key: number; list_price: number; price_type?: string };
@@ -87,9 +87,14 @@ export function NewBill() {
     setSaving(true);
     const items = lines.map(l => ({ kind: l.kind, service_id: l.service_id, product_id: l.product_id, staff_id: l.staff_id || undefined, qty: l.qty, price: Number(l.price) }));
     try {
+      const offlineLabel = `${editId ? `Edit to bill ${billNo}` : 'Bill'} for ${customer.name}, ${rupees(total)}`;
       const bill = editId
-        ? await api<Bill>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode } })
-        : await api<Bill>('/bills', { method: 'POST', body: { customer_id: customer.id, appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode } });
+        ? await api<Bill | Queued>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode }, offlineLabel })
+        : await api<Bill | Queued>('/bills', { method: 'POST', body: { ...customerRef(customer), appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode }, offlineLabel });
+      if (isQueued(bill)) {
+        toast('No internet. The bill is saved on this PC and goes out on WhatsApp when the internet is back.');
+        return navigate('/bills');
+      }
       toast(editId ? `Bill ${bill.bill_no} updated. The change is marked in bill history.` : `Bill ${bill.bill_no} saved and sent on WhatsApp.`);
       navigate(`/bills/${bill.id}`);
     } catch (e) {

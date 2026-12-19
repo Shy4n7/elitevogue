@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api, time12, todayIst, addDays, niceDate, type Customer, type Service, type Staff } from '../api';
+import { api, isQueued, customerRef, time12, todayIst, addDays, niceDate, type Customer, type Service, type Staff } from '../api';
 import { CustomerPicker, ErrorText, Page, toast, useLoad } from '../ui';
 
 export function Appointments() {
@@ -88,8 +88,8 @@ function NewBooking({ defaultDate, onDone, onCancel }: { defaultDate: string; on
     if (!customer) return setError('Pick the customer.');
     if (!time) return setError('Pick a time.');
     try {
-      await api('/appointments', { method: 'POST', body: { customer_id: customer.id, service_ids: picked, staff_id: staffId, date, time } });
-      toast('Booked. Confirmation sent on WhatsApp.');
+      const r = await api('/appointments', { method: 'POST', body: { ...customerRef(customer), service_ids: picked, staff_id: staffId, date, time }, offlineLabel: `Booking for ${customer.name}, ${niceDate(date)} ${time12(time)}` });
+      toast(isQueued(r) ? 'No internet. The booking is saved on this PC and is made when the internet is back.' : 'Booked. Confirmation sent on WhatsApp.');
       onDone(date);
     } catch (e) {
       setError((e as Error).message);

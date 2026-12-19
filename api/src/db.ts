@@ -4,6 +4,7 @@ export type Env = {
   ALLOWED_ORIGINS: string;
   WHATSAPP_MODE: string;
   SITE_URL?: string;
+  COUNTER_KEY?: string;
   WHATSAPP_TOKEN?: string;
   WHATSAPP_PHONE_ID?: string;
 };

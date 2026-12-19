@@ -5,6 +5,7 @@ import { pub } from './public';
 import { counter } from './counter';
 import { dispatchDue } from './messages';
 import { demoAvatar } from './avatar';
+import { requireCounterKey, idempotent } from './access';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -14,6 +15,7 @@ app.use('/api/*', async (c, next) => {
 });
 
 app.route('/api/public', pub);
+app.use('/api/*', requireCounterKey, idempotent);
 app.route('/api', counter);
 
 // Stylist photos and other uploads. Demo stylists get a generated placeholder.
@@ -28,14 +30,13 @@ app.get('/media/*', async c => {
   return c.body(bytes, 200, { 'Content-Type': row.content_type, 'Cache-Control': 'public, max-age=86400' });
 });
 
-// Everything else is one of the two front ends, served from static assets.
+// Everything else is the booking website, served from static assets. The counter runs on the salon PC.
 // Real files (scripts, styles, images) are served before the Worker runs; this handles page routes.
 app.get('*', async c => {
   const url = new URL(c.req.url);
   if (url.pathname.startsWith('/api/')) return c.json({ error: 'Not found' }, 404);
   if (!c.env.ASSETS) return c.text('Elite Vogue API');
-  const page = url.pathname === '/counter' || url.pathname.startsWith('/counter/') ? '/counter/' : '/';
-  return c.env.ASSETS.fetch(new Request(new URL(page, url.origin)));
+  return c.env.ASSETS.fetch(new Request(new URL('/', url.origin)));
 });
 
 app.onError((err, c) => {

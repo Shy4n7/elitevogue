@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
-import { Toaster } from './ui';
+import { OfflineBar, Toaster } from './ui';
 import { Today } from './pages/Today';
 import { NewBill } from './pages/NewBill';
 import { Bills, BillDetail } from './pages/Bills';
@@ -45,6 +45,7 @@ function Layout() {
         <p className="side-note">Demo mode: WhatsApp messages are shown in the WhatsApp screen, not sent.</p>
       </nav>
       <main className="main">
+        <OfflineBar />
         <Routes>
           <Route path="/" element={<Today />} />
           <Route path="/bill/new" element={<NewBill />} />

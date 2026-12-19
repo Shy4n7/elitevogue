@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, type Customer } from './api';
+import { api, isQueued, type Customer, type Queued } from './api';
 
 // Loads data and reloads on demand. Errors become a message, not a crash.
 export function useLoad<T>(path: string | null, deps: unknown[] = []) {
@@ -71,10 +71,15 @@ export function CustomerPicker({ value, onChange }: { value: Customer | null; on
     e.preventDefault();
     setError('');
     try {
-      const c = await api<Customer>('/customers', { method: 'POST', body: { ...form, gender: form.gender || null } });
-      onChange(c);
+      const r = await api<Customer | Queued>('/customers', { method: 'POST', body: { ...form, gender: form.gender || null }, offlineLabel: `New customer ${form.name}, ${form.phone}` });
+      if (isQueued(r)) {
+        onChange({ id: -Date.now(), phone: form.phone, name: form.name, gender: form.gender || null, birthday: null, notes: null, whatsapp_opt_in: form.whatsapp_opt_in ? 1 : 0, reminders_paused: 0, source: 'walk-in' });
+        setAdding(false);
+        return toast(`No internet. ${form.name} is saved on this PC and added when the internet is back.`);
+      }
+      onChange(r);
       setAdding(false);
-      toast(form.whatsapp_opt_in ? `Added ${c.name}. Welcome message sent on WhatsApp.` : `Added ${c.name}.`);
+      toast(form.whatsapp_opt_in ? `Added ${r.name}. Welcome message sent on WhatsApp.` : `Added ${r.name}.`);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -126,6 +131,38 @@ export function CustomerPicker({ value, onChange }: { value: Customer | null; on
         </ul>
       )}
       <button className="btn btn-quiet" onClick={() => { setAdding(true); setForm(f => ({ ...f, phone: /^\d{10}$/.test(q.trim()) ? q.trim() : f.phone })); }}>Add a new customer</button>
+    </div>
+  );
+}
+
+type LocalStatus = { online: boolean; last_online: string | null; waiting: { id: string; label: string; queued_at: string }[]; failed: { id: string; label: string; queued_at: string; error: string }[] };
+
+// Shown when the internet is down or changes are waiting to be sent from this PC.
+export function OfflineBar() {
+  const [s, setS] = useState<LocalStatus | null>(null);
+  const load = useCallback(() => fetch('/local/status').then(r => (r.ok ? r.json() : null)).then(setS).catch(() => setS(null)), []);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 5000);
+    return () => window.clearInterval(t);
+  }, [load]);
+  if (!s || (s.online && !s.waiting.length && !s.failed.length)) return null;
+  const dismiss = (id: string) => fetch(`/local/failed/${id}`, { method: 'DELETE' }).then(load);
+  return (
+    <div className={`offline-bar${s.online ? '' : ' down'}`} role="status">
+      {!s.online && <strong>No internet. Screens show the last saved copy{s.last_online ? ` from ${new Date(s.last_online).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}. Bills, customers and bookings are kept on this PC.</strong>}
+      {s.waiting.length > 0 && (
+        <details>
+          <summary>{s.waiting.length} {s.waiting.length === 1 ? 'change' : 'changes'} waiting to be sent</summary>
+          <ul>{s.waiting.map(w => <li key={w.id}>{w.label}</li>)}</ul>
+        </details>
+      )}
+      {s.failed.map(f => (
+        <p key={f.id} className="offline-failed">
+          Could not send "{f.label}": {f.error} Please do it again.
+          <button className="btn btn-quiet" onClick={() => dismiss(f.id)}>Done</button>
+        </p>
+      ))}
     </div>
   );
 }

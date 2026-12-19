@@ -1,9 +1,19 @@
 const BASE = import.meta.env.VITE_API_BASE ?? '';
 
-export async function api<T = any>(path: string, init?: { method?: string; body?: unknown; raw?: Blob }): Promise<T> {
+// Offline, the local counter keeps day-to-day changes and answers { queued: true }.
+export type Queued = { queued: true };
+export const isQueued = (r: unknown): r is Queued => !!r && (r as Queued).queued === true;
+
+// A customer added offline has no id yet (negative here), so the API gets their name and phone.
+export const customerRef = (c: Customer) =>
+  c.id > 0 ? { customer_id: c.id } : { customer: { name: c.name, phone: c.phone, gender: c.gender, whatsapp_opt_in: !!c.whatsapp_opt_in } };
+
+export async function api<T = any>(path: string, init?: { method?: string; body?: unknown; raw?: Blob; offlineLabel?: string }): Promise<T> {
+  const headers: Record<string, string> = init?.raw ? { 'Content-Type': init.raw.type } : init?.body ? { 'Content-Type': 'application/json' } : {};
+  if (init?.offlineLabel) headers['X-Offline-Label'] = encodeURIComponent(init.offlineLabel);
   const res = await fetch(`${BASE}/api${path}`, {
     method: init?.method ?? 'GET',
-    headers: init?.raw ? { 'Content-Type': init.raw.type } : init?.body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: init?.raw ?? (init?.body ? JSON.stringify(init.body) : undefined),
   });
   const data = await res.json().catch(() => ({}));

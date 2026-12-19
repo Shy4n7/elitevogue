@@ -1,11 +1,12 @@
-// Routes the counter app calls. In production these sit behind Cloudflare Access,
-// so only the salon's laptop and PC can reach them. There are no logins inside the app.
+// Routes the counter app calls. Only the local counter on the salon PC holds the key
+// these need (see access.ts). There are no logins inside the app.
 import { Hono } from 'hono';
 import { all, one, run, getSettings, audit, cleanPhone, token, HttpError, type Env } from './db';
 import { findSlots, pickStaffForSlot, serviceTotals } from './slots';
 import { queueMessage, cancelMessages, dispatchDue } from './messages';
 import { queueBookingMessages } from './public';
 import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty } from './time';
+import { madeAt } from './access';
 
 export const counter = new Hono<{ Bindings: Env }>();
 
@@ -79,22 +80,34 @@ async function customerReminders(db: D1Database, customerId: number) {
 
 counter.post('/customers', async c => {
   const b = await c.req.json<any>();
-  const db = c.env.DB;
+  const phone = cleanPhone(b.phone);
+  if (await one(c.env.DB, 'SELECT id FROM customers WHERE phone = ?', phone)) throw new HttpError(409, 'A customer with this number already exists');
+  return c.json(await createCustomer(c.env, b, madeAt(c)));
+});
+
+async function createCustomer(env: Env, b: any, now: string) {
+  const db = env.DB;
   const phone = cleanPhone(b.phone);
   const name = String(b.name ?? '').trim();
   if (name.length < 2) throw new HttpError(400, 'Enter the customer name');
-  if (await one(db, 'SELECT id FROM customers WHERE phone = ?', phone)) throw new HttpError(409, 'A customer with this number already exists');
-  const now = nowIst();
   const optIn = b.whatsapp_opt_in === false ? 0 : 1;
   const res = await run(db, `INSERT INTO customers (phone, name, gender, birthday, notes, whatsapp_opt_in, opt_in_at, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'walk-in', ?)`,
     phone, name, b.gender ?? null, b.birthday || null, b.notes ?? null, optIn, optIn ? now : null, now);
   const id = res.meta.last_row_id as number;
   if (optIn) {
     const mid = await queueMessage(db, { customerId: id, template: 'opt_in', vars: {} });
-    if (mid) await dispatchDue(c.env, [mid]);
+    if (mid) await dispatchDue(env, [mid]);
   }
-  return c.json(await one(db, 'SELECT * FROM customers WHERE id = ?', id));
-});
+  return (await one<any>(db, 'SELECT * FROM customers WHERE id = ?', id))!;
+}
+
+// A customer added while the counter was offline has no id yet; it comes as name and phone instead.
+async function customerFor(env: Env, b: any, now: string) {
+  if (Number(b.customer_id) > 0) return one<any>(env.DB, 'SELECT * FROM customers WHERE id = ?', Number(b.customer_id));
+  if (!b.customer) return null;
+  const found = await one<any>(env.DB, 'SELECT * FROM customers WHERE phone = ?', cleanPhone(b.customer.phone));
+  return found ?? createCustomer(env, b.customer, now);
+}
 
 counter.put('/customers/:id', async c => {
   const id = Number(c.req.param('id'));
@@ -282,7 +295,7 @@ counter.post('/products/:id/stock', async c => {
   if (!Number.isInteger(qty) || qty === 0) throw new HttpError(400, 'Enter a quantity');
   const reason = b.reason === 'correction' ? 'correction' : 'stock-in';
   await run(c.env.DB, 'UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?', qty, id);
-  await run(c.env.DB, 'INSERT INTO stock_moves (product_id, qty, reason, note, at) VALUES (?, ?, ?, ?, ?)', id, qty, reason, b.note ?? null, nowIst());
+  await run(c.env.DB, 'INSERT INTO stock_moves (product_id, qty, reason, note, at) VALUES (?, ?, ?, ?, ?)', id, qty, reason, b.note ?? null, madeAt(c));
   return c.json(await one(c.env.DB, 'SELECT * FROM products WHERE id = ?', id));
 });
 
@@ -322,14 +335,16 @@ counter.post('/appointments', async c => {
   const db = c.env.DB;
   if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Pick a date and time');
   const serviceIds: number[] = (b.service_ids ?? []).map(Number);
-  const customerId = Number(b.customer_id);
-  if (!(await one(db, 'SELECT id FROM customers WHERE id = ?', customerId))) throw new HttpError(400, 'Pick a customer');
+  const now = madeAt(c);
+  const customer = await customerFor(c.env, b, now);
+  if (!customer) throw new HttpError(400, 'Pick a customer');
+  const customerId = customer.id;
   const wanted = b.staff_id && b.staff_id !== 'any' ? Number(b.staff_id) : undefined;
   const { staffId, duration } = await pickStaffForSlot(db, { date: b.date, time: b.time, serviceIds, staffId: wanted, fromCounter: true });
   const { rows } = await serviceTotals(db, serviceIds);
   const start = `${b.date}T${b.time}`;
   const res = await run(db, `INSERT INTO appointments (customer_id, staff_id, start_at, end_at, status, channel, cancel_token, notes, created_at) VALUES (?, ?, ?, ?, 'booked', 'counter', ?, ?, ?)`,
-    customerId, staffId, start, addMinutes(start, duration), token(), b.notes ?? null, nowIst());
+    customerId, staffId, start, addMinutes(start, duration), token(), b.notes ?? null, now);
   const id = res.meta.last_row_id as number;
   for (const r of rows) await run(db, 'INSERT INTO appointment_items (appointment_id, service_id, duration_min, price) VALUES (?, ?, ?, ?)', id, r.id, r.duration_min, r.price);
   await queueBookingMessages(c.env, id);
@@ -401,12 +416,12 @@ const MODES = ['cash', 'upi', 'card'];
 counter.post('/bills', async c => {
   const b = await c.req.json<any>();
   const db = c.env.DB;
-  const customer = await one<any>(db, 'SELECT * FROM customers WHERE id = ?', Number(b.customer_id));
-  if (!customer) throw new HttpError(400, 'Pick a customer');
   if (!MODES.includes(b.payment_mode)) throw new HttpError(400, 'Pick cash, UPI or card');
+  const now = madeAt(c);
+  const customer = await customerFor(c.env, b, now);
+  if (!customer) throw new HttpError(400, 'Pick a customer');
   const items = await priceItems(db, b.items);
   const t = totals(items, Number(b.discount ?? 0));
-  const now = nowIst();
   const billNo = await nextBillNo(db);
   // Price changes at the counter are allowed; they are recorded so bill history can highlight them.
   const priceChanges = items.filter(it => it.price !== it.list_price).map(it => ({ item: it.name, list: it.list_price, charged: it.price }));
@@ -491,7 +506,7 @@ counter.put('/bills/:id', async c => {
   const mode = b.payment_mode ?? old.payment_mode;
   if (!MODES.includes(mode)) throw new HttpError(400, 'Pick cash, UPI or card');
   const t = totals(items, Number(b.discount ?? old.discount));
-  const now = nowIst();
+  const now = madeAt(c);
   for (const it of old.items) if (it.kind === 'product') await stockMove(db, it.product_id, it.qty, id, now);
   await run(db, 'DELETE FROM bill_items WHERE bill_id = ?', id);
   for (const it of items) {
@@ -517,7 +532,7 @@ counter.post('/bills/:id/void', async c => {
   const bill = await billWithItems(db, id);
   if (bill.status === 'void') return c.json(bill);
   const b = await c.req.json<any>().catch(() => ({}));
-  const now = nowIst();
+  const now = madeAt(c);
   for (const it of bill.items) if (it.kind === 'product') await stockMove(db, it.product_id, it.qty, id, now);
   const log = [...bill.edit_log, { at: now, what: 'bill voided', reason: b.reason ?? null }];
   await run(db, `UPDATE bills SET status = 'void', edited_at = ?, edit_log = ? WHERE id = ?`, now, JSON.stringify(log), id);

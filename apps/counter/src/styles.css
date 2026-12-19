@@ -203,3 +203,9 @@ label.check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
   .main { padding: 16px; }
 }
 .table th.r, .table td.r { text-align: right; }
+
+.offline-bar { margin: -24px -28px 20px; background: var(--warn-soft); border-bottom: 1px solid #efd3b5; color: var(--warn); padding: 10px 24px; display: grid; gap: 4px; }
+.offline-bar.down { background: #fbe6e1; color: var(--danger); border-color: #f0c4ba; }
+.offline-bar ul { margin: 4px 0 0; padding-left: 20px; color: var(--ink); }
+.offline-failed { margin: 0; display: flex; align-items: center; gap: 12px; color: var(--danger); }
+@media (max-width: 760px) { .offline-bar { margin: -16px -16px 16px; padding: 10px 16px; } }

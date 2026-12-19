@@ -1,15 +1,16 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// In development the API runs on wrangler (port 8787).
-// The built copy lives at /counter/ on the same Worker as the website and API.
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? '/counter/' : '/',
+// The built copy is served on the salon PC by local/server.mjs, which adds the counter key.
+// In development the API runs on wrangler (port 8787) with the key from api/.dev.vars.
+const devKey = { 'X-Counter-Key': process.env.COUNTER_KEY ?? 'local-dev-key' };
+
+export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': 'http://localhost:8787',
+      '/api': { target: 'http://localhost:8787', headers: devKey },
       '/media': 'http://localhost:8787',
     },
   },
-}));
+});

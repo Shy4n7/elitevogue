@@ -8,3 +8,6 @@ api/seed.sql
 api/public/*
 !api/public/.gitkeep
 api/.dev.vars
+
+apps/counter/local/config.json
+apps/counter/local/data/

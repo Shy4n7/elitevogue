@@ -1,0 +1,95 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createCounter } from './server.mjs';
+
+const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${server.address().port}`)));
+
+function fakeApi() {
+  const state = { down: false, seen: [], reply: () => [200, { ok: true }] };
+  const server = http.createServer((req, res) => {
+    if (state.down) return req.socket.destroy();
+    let body = '';
+    req.on('data', c => (body += c)).on('end', () => {
+      state.seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const [status, data] = state.reply(req);
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    });
+  });
+  return { server, state };
+}
+
+test('local counter caches reads, queues day-to-day writes offline and sends them in order', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-'));
+  const api = fakeApi();
+  const apiUrl = await listen(api.server);
+  const counter = createCounter({ api: apiUrl, key: 'k1', distDir: dataDir, dataDir, now: () => new Date('2026-12-20T05:00:00Z'), timeoutMs: 2000 });
+  const base = await listen(counter.server);
+  const call = (method, p, body, headers = {}) => fetch(base + p, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
+
+  try {
+    api.state.reply = () => [200, { appointments: ['live'] }];
+    assert.deepEqual(await (await call('GET', '/api/today')).json(), { appointments: ['live'] });
+    assert.equal(api.state.seen[0].headers['x-counter-key'], 'k1');
+
+    api.state.down = true;
+    const cached = await call('GET', '/api/today');
+    assert.equal(cached.status, 200);
+    assert.ok(cached.headers.get('x-offline-since'));
+    assert.deepEqual(await cached.json(), { appointments: ['live'] });
+    assert.equal((await call('GET', '/api/bills')).status, 503, 'never-opened screen has no copy');
+
+    const bill = await call('POST', '/api/bills', { customer_id: 1 }, { 'X-Offline-Label': encodeURIComponent('Bill for Arun, ₹300') });
+    assert.equal(bill.status, 202);
+    assert.deepEqual(await bill.json(), { queued: true });
+    assert.equal((await call('POST', '/api/appointments', { customer_id: 1 })).status, 202);
+    assert.equal((await call('PUT', '/api/services/1', { price: 1 })).status, 503, 'admin change needs the internet');
+
+    let status = await (await call('GET', '/local/status')).json();
+    assert.equal(status.online, false);
+    assert.deepEqual(status.waiting.map(w => w.label), ['Bill for Arun, ₹300', 'POST /api/appointments']);
+    assert.equal(status.waiting[0].queued_at, '2026-12-20T10:30');
+
+    api.state.down = false;
+    api.state.seen = [];
+    api.state.reply = req => (req.url === '/api/appointments' ? [409, { error: 'That time was just taken.' }] : [200, { id: 7 }]);
+    await counter.flush();
+
+    assert.deepEqual(api.state.seen.map(s => `${s.method} ${s.url}`), ['POST /api/bills', 'POST /api/appointments']);
+    assert.equal(api.state.seen[0].headers['x-queued-at'], '2026-12-20T10:30');
+    assert.ok(api.state.seen[0].headers['x-idempotency-key']);
+    assert.deepEqual(JSON.parse(api.state.seen[0].body), { customer_id: 1 });
+
+    status = await (await call('GET', '/local/status')).json();
+    assert.equal(status.online, true);
+    assert.equal(status.waiting.length, 0);
+    assert.deepEqual(status.failed.map(f => f.error), ['That time was just taken.']);
+    await call('DELETE', `/local/failed/${status.failed[0].id}`);
+    assert.equal((await (await call('GET', '/local/status')).json()).failed.length, 0);
+
+    const restarted = createCounter({ api: apiUrl, key: 'k1', distDir: dataDir, dataDir });
+    const restartedBase = await listen(restarted.server);
+    assert.equal((await (await fetch(`${restartedBase}/local/status`)).json()).waiting.length, 0, 'queue is kept on disk');
+    restarted.server.close();
+  } finally {
+    counter.server.close();
+    api.server.close();
+  }
+});
+
+test('static files cannot escape the app folder', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-dist-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), 'APP');
+  const counter = createCounter({ api: 'http://127.0.0.1:9', key: 'k', distDir: dir, dataDir: path.join(dir, 'data') });
+  const base = await listen(counter.server);
+  try {
+    assert.equal(await (await fetch(`${base}/bills/12`)).text(), 'APP');
+    assert.equal(await (await fetch(`${base}/..%2f..%2fwindows%2fwin.ini`)).text(), 'APP');
+  } finally {
+    counter.server.close();
+  }
+});

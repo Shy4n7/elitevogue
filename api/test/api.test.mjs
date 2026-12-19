@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const BASE = process.env.API ?? 'http://localhost:8787';
-const call = async (method, path, body) => {
-  const res = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+const KEY = process.env.COUNTER_KEY ?? 'local-dev-key';
+const call = async (method, path, body, headers = { 'X-Counter-Key': KEY }) => {
+  const res = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json();
   return { status: res.status, data };
 };
@@ -104,4 +105,30 @@ test('custom reminder interval re-plans the pending reminder', async () => {
 test('bad phone number is refused', async () => {
   const r = await call('POST', '/api/customers', { phone: '12345', name: 'X' });
   assert.equal(r.status, 400);
+});
+
+test('counter routes need the counter key; the website does not', async () => {
+  assert.equal((await call('GET', '/api/customers', undefined, {})).status, 401);
+  assert.equal((await call('GET', '/api/customers', undefined, { 'X-Counter-Key': 'wrong' })).status, 401);
+  assert.equal((await call('GET', '/api/public/services', undefined, {})).status, 200);
+});
+
+test('offline bill: replay runs once, keeps the time it was made, and adds the new customer by phone', async () => {
+  const p = phone();
+  const madeAt = `${istDate(-1)}T15:20`;
+  const headers = { 'X-Counter-Key': KEY, 'X-Idempotency-Key': `test-${p}`, 'X-Queued-At': madeAt };
+  const body = { customer: { name: 'Offline Walk-in', phone: p }, payment_mode: 'cash', items: [{ kind: 'service', service_id: 1, staff_id: 1 }] };
+  const first = await call('POST', '/api/bills', body, headers);
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(first.data.created_at, madeAt);
+  assert.equal(first.data.customer, 'Offline Walk-in');
+  const again = await call('POST', '/api/bills', body, headers);
+  assert.equal(again.data.id, first.data.id, 'replay returns the first bill');
+  const bills = (await call('GET', `/api/customers/${first.data.customer_id}`)).data;
+  assert.equal(bills.bills.length, 1);
+
+  const second = await call('POST', '/api/bills', { ...body, customer: { name: 'Someone Else', phone: p } });
+  assert.equal(second.data.customer_id, first.data.customer_id, 'same phone is the same customer');
+  const future = await call('POST', '/api/bills', body, { 'X-Counter-Key': KEY, 'X-Queued-At': '2099-01-01T10:00' });
+  assert.notEqual(future.data.created_at, '2099-01-01T10:00', 'a time in the future is ignored');
 });
