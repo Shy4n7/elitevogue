@@ -1,0 +1,100 @@
+// End-to-end checks against a running API (npm run dev). Run: npm test -w api
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const BASE = process.env.API ?? 'http://localhost:8787';
+const call = async (method, path, body) => {
+  const res = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json();
+  return { status: res.status, data };
+};
+const phone = () => `9${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`;
+const pad = n => String(n).padStart(2, '0');
+const istDate = days => { const d = new Date(Date.now() + 330 * 60000 + days * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+
+// Next date in the window when the salon is open and Stylist One (id 1) works.
+async function openDateFor(staffId) {
+  const days = (await call('GET', '/api/public/days')).data;
+  const staff = (await call('GET', '/api/staff')).data.find(s => s.id === staffId);
+  const works = new Set(staff.hours.map(h => h.weekday));
+  return days.find(d => d.open && d.date > istDate(0) && works.has(new Date(d.date + 'T00:00:00Z').getUTCDay())).date;
+}
+
+test('public menu lists all 113 services', async () => {
+  const { data } = await call('GET', '/api/public/services');
+  assert.equal(data.length, 113);
+});
+
+test('booking takes a slot, the same slot is then refused, and messages are queued', async () => {
+  const date = await openDateFor(1);
+  const slots = (await call('GET', `/api/public/slots?date=${date}&services=1,3&staff=1`)).data;
+  assert.equal(slots.duration, 60);
+  const time = slots.slots[0].time;
+  const p = phone();
+  const b = await call('POST', '/api/public/bookings', { name: 'Test Booker', phone: p, service_ids: [1, 3], staff_id: 1, date, time, whatsapp_opt_in: true });
+  assert.equal(b.status, 200, JSON.stringify(b.data));
+  const again = await call('POST', '/api/public/bookings', { name: 'Other', phone: phone(), service_ids: [1], staff_id: 1, date, time, whatsapp_opt_in: true });
+  assert.equal(again.status, 409);
+  const after = (await call('GET', `/api/public/slots?date=${date}&services=1&staff=1`)).data.slots.map(s => s.time);
+  assert.ok(!after.includes(time), 'booked time must disappear');
+  const detail = (await call('GET', `/api/public/bookings/${b.data.cancel_token}`)).data;
+  assert.equal(detail.services.length, 2);
+  const cust = (await call('GET', `/api/customers?q=${p}`)).data[0];
+  const msgs = (await call('GET', `/api/customers/${cust.id}`)).data.messages;
+  assert.ok(msgs.some(m => m.template === 'booking_confirmed' && m.status === 'mocked'));
+  const cancel = await call('POST', `/api/public/bookings/${b.data.cancel_token}/cancel`);
+  assert.equal(cancel.status, 200);
+  const freed = (await call('GET', `/api/public/slots?date=${date}&services=1&staff=1`)).data.slots.map(s => s.time);
+  assert.ok(freed.includes(time), 'cancelled time must come back');
+});
+
+test('closed day has no slots', async () => {
+  const special = (await call('GET', '/api/public/info')).data.special_days.find(d => d.closed);
+  const r = (await call('GET', `/api/public/slots?date=${special.date}&services=1`)).data;
+  assert.equal(r.slots.length, 0);
+});
+
+test('bill: stock drops, reminder at 25 days, discount flagged, edit logged, void restores stock', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Bill Tester' })).data;
+  const prodBefore = (await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty;
+  const bill = await call('POST', '/api/bills', {
+    customer_id: c.id, payment_mode: 'upi', discount: 100,
+    items: [{ kind: 'service', service_id: 1, staff_id: 1 }, { kind: 'product', product_id: 1, qty: 2 }],
+  });
+  assert.equal(bill.status, 200, JSON.stringify(bill.data));
+  assert.equal(bill.data.subtotal, 300 + 900);
+  assert.equal(bill.data.total, 1100);
+  assert.ok(bill.data.flags.includes('discount'));
+  assert.equal((await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty, prodBefore - 2);
+
+  const detail = (await call('GET', `/api/customers/${c.id}`)).data;
+  const due = detail.messages.find(m => m.template === 'service_due');
+  assert.ok(due, 'service-due reminder scheduled');
+  assert.equal(due.scheduled_for.slice(0, 10), istDate(25));
+  assert.ok(detail.messages.some(m => m.template === 'bill' && m.status === 'mocked'));
+  assert.ok(detail.messages.some(m => m.template === 'opt_in'));
+
+  const edited = await call('PUT', `/api/bills/${bill.data.id}`, { items: [{ kind: 'service', service_id: 1, staff_id: 1, price: 250 }, { kind: 'product', product_id: 1, qty: 1 }], discount: 0 });
+  assert.equal(edited.status, 200);
+  assert.ok(edited.data.flags.includes('edited'));
+  assert.equal((await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty, prodBefore - 1);
+
+  const voided = await call('POST', `/api/bills/${bill.data.id}/void`, { reason: 'test' });
+  assert.ok(voided.data.flags.includes('void'));
+  assert.equal((await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty, prodBefore);
+});
+
+test('custom reminder interval re-plans the pending reminder', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Reminder Tester' })).data;
+  await call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'cash', items: [{ kind: 'service', service_id: 14 }] });
+  const r = await call('PUT', `/api/customers/${c.id}/reminders/14`, { remind_after_days: 40, paused: false });
+  assert.equal(r.data[0].days, 40);
+  const msgs = (await call('GET', `/api/customers/${c.id}`)).data.messages.filter(m => m.template === 'service_due');
+  assert.ok(msgs.some(m => m.status === 'scheduled' && m.scheduled_for.slice(0, 10) === istDate(40)));
+  assert.ok(msgs.some(m => m.status === 'cancelled'));
+});
+
+test('bad phone number is refused', async () => {
+  const r = await call('POST', '/api/customers', { phone: '12345', name: 'X' });
+  assert.equal(r.status, 400);
+});

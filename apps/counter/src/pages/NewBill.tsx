@@ -1,0 +1,195 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { api, rupees, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
+import { CustomerPicker, ErrorText, Page, toast, useLoad } from '../ui';
+
+type Line = BillItem & { key: number; list_price: number; price_type?: string };
+let nextKey = 1;
+
+// New bill, or editing a saved one (/bills/:id/edit). Bills go to the customer on WhatsApp; nothing is printed.
+export function NewBill() {
+  const { id: editId } = useParams();
+  const [params] = useSearchParams();
+  const appointmentId = params.get('appointment');
+  const navigate = useNavigate();
+  const services = useLoad<Service[]>('/services').data ?? [];
+  const products = useLoad<Product[]>('/products').data ?? [];
+  const staff = (useLoad<Staff[]>('/staff').data ?? []).filter(s => s.active);
+
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [defaultStaff, setDefaultStaff] = useState<number | ''>('');
+  const [discount, setDiscount] = useState('');
+  const [mode, setMode] = useState<'cash' | 'upi' | 'card' | ''>('');
+  const [q, setQ] = useState('');
+  const [tab, setTab] = useState<'services' | 'products'>('services');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [billNo, setBillNo] = useState('');
+
+  // Fill from a booking or from the bill being edited.
+  useEffect(() => {
+    if (!services.length) return;
+    if (appointmentId) {
+      api<any>(`/appointments/${appointmentId}`).then(a => {
+        setCustomer(a.customer);
+        setDefaultStaff(a.staff_id);
+        setLines(a.services.map((s: any) => {
+          const sv = services.find(x => x.id === s.service_id);
+          return { key: nextKey++, kind: 'service', service_id: s.service_id, name: s.name, staff_id: a.staff_id, qty: 1, price: s.price, list_price: sv?.price ?? s.price, price_type: sv?.price_type };
+        }));
+      }).catch(e => setError(e.message));
+    }
+    if (editId) {
+      api<Bill>(`/bills/${editId}`).then(b => {
+        setBillNo(b.bill_no);
+        setCustomer({ id: b.customer_id, name: b.customer, phone: b.phone } as Customer);
+        setDiscount(b.discount ? String(b.discount) : '');
+        setMode(b.payment_mode as 'cash');
+        setLines((b.items ?? []).map(it => ({ ...it, key: nextKey++, list_price: it.price })));
+      }).catch(e => setError(e.message));
+    }
+  }, [appointmentId, editId, services.length]);
+
+  const subtotal = lines.reduce((n, l) => n + l.qty * (Number(l.price) || 0), 0);
+  const disc = Math.min(Number(discount) || 0, subtotal);
+  const total = subtotal - disc;
+
+  const matches = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    if (tab === 'services') {
+      const list = services.filter(s => s.active && (!term || `${s.name} ${s.category}`.toLowerCase().includes(term)));
+      return list.slice(0, term ? 40 : 18);
+    }
+    return products.filter(p => p.active && (!term || `${p.name} ${p.brand ?? ''}`.toLowerCase().includes(term)));
+  }, [q, tab, services, products]);
+
+  function addService(s: Service) {
+    setLines(ls => [...ls, { key: nextKey++, kind: 'service', service_id: s.id, name: s.name, staff_id: defaultStaff || null, qty: 1, price: s.price, list_price: s.price, price_type: s.price_type }]);
+    setQ('');
+  }
+  function addProduct(p: Product) {
+    setLines(ls => {
+      const existing = ls.find(l => l.kind === 'product' && l.product_id === p.id);
+      if (existing) return ls.map(l => (l === existing ? { ...l, qty: l.qty + 1 } : l));
+      return [...ls, { key: nextKey++, kind: 'product', product_id: p.id, name: p.name, qty: 1, price: p.price, list_price: p.price }];
+    });
+    setQ('');
+  }
+  const update = (key: number, patch: Partial<Line>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
+  const remove = (key: number) => setLines(ls => ls.filter(l => l.key !== key));
+
+  async function save() {
+    setError('');
+    if (!customer) return setError('Pick the customer first.');
+    if (!lines.length) return setError('Add at least one service or product.');
+    if (!mode) return setError('Pick how the customer paid: cash, UPI or card.');
+    setSaving(true);
+    const items = lines.map(l => ({ kind: l.kind, service_id: l.service_id, product_id: l.product_id, staff_id: l.staff_id || undefined, qty: l.qty, price: Number(l.price) }));
+    try {
+      const bill = editId
+        ? await api<Bill>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode } })
+        : await api<Bill>('/bills', { method: 'POST', body: { customer_id: customer.id, appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode } });
+      toast(editId ? `Bill ${bill.bill_no} updated. The change is marked in bill history.` : `Bill ${bill.bill_no} saved and sent on WhatsApp.`);
+      navigate(`/bills/${bill.id}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Page title={editId ? `Edit bill ${billNo}` : 'New bill'}>
+      {editId && <p className="banner">Edits are saved with the time and the old values, and the bill is highlighted in bill history.</p>}
+      <div className="bill-grid">
+        <div className="stack">
+          <section className="card">
+            <h2>Customer</h2>
+            {editId ? <p><strong>{customer?.name}</strong> <span className="muted">{customer?.phone}</span></p> : <CustomerPicker value={customer} onChange={setCustomer} />}
+          </section>
+
+          <section className="card">
+            <div className="row spread">
+              <div className="tabs" role="tablist">
+                <button role="tab" aria-selected={tab === 'services'} className={tab === 'services' ? 'on' : ''} onClick={() => setTab('services')}>Services</button>
+                <button role="tab" aria-selected={tab === 'products'} className={tab === 'products' ? 'on' : ''} onClick={() => setTab('products')}>Products</button>
+              </div>
+              {tab === 'services' && (
+                <label className="inline">Stylist for new lines
+                  <select value={defaultStaff} onChange={e => setDefaultStaff(e.target.value ? Number(e.target.value) : '')}>
+                    <option value="">Choose</option>
+                    {staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+            <input className="search" value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'services' ? 'Search services, for example "facial" or "cut"' : 'Search products'} aria-label="Search" />
+            <div className="pick-grid">
+              {tab === 'services'
+                ? (matches as Service[]).map(s => (
+                    <button key={s.id} className="pick" onClick={() => addService(s)}>
+                      <span>{s.name}</span>
+                      <span className="muted small">{s.category}</span>
+                      <strong>{s.price_type === 'From' ? 'from ' : ''}{rupees(s.price)}</strong>
+                    </button>
+                  ))
+                : (matches as Product[]).map(p => (
+                    <button key={p.id} className="pick" onClick={() => addProduct(p)} disabled={p.stock_qty <= 0}>
+                      <span>{p.name}</span>
+                      <span className={`small ${p.stock_qty <= p.low_stock_at ? 'warn' : 'muted'}`}>{p.stock_qty} in stock</span>
+                      <strong>{rupees(p.price)}</strong>
+                    </button>
+                  ))}
+            </div>
+          </section>
+        </div>
+
+        <section className="card bill-summary">
+          <h2>Bill</h2>
+          {lines.length === 0 && <p className="muted">Tap services or products on the left to add them.</p>}
+          <ul className="lines">
+            {lines.map(l => (
+              <li key={l.key}>
+                <div className="line-top">
+                  <strong>{l.name}</strong>
+                  <button className="link" onClick={() => remove(l.key)} aria-label={`Remove ${l.name}`}>Remove</button>
+                </div>
+                <div className="line-fields">
+                  {l.kind === 'service' ? (
+                    <select value={l.staff_id ?? ''} onChange={e => update(l.key, { staff_id: e.target.value ? Number(e.target.value) : null })} aria-label="Stylist">
+                      <option value="">Stylist</option>
+                      {staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  ) : (
+                    <label className="inline">Qty<input type="number" min={1} value={l.qty} onChange={e => update(l.key, { qty: Math.max(1, Number(e.target.value)) })} className="num" /></label>
+                  )}
+                  <label className="inline">₹<input type="number" min={0} value={l.price} onChange={e => update(l.key, { price: Number(e.target.value) })} className={`num${Number(l.price) !== l.list_price ? ' changed' : ''}`} aria-label="Price" /></label>
+                </div>
+                {l.price_type === 'From' && <p className="hint">Starting price. Enter the final price.</p>}
+                {Number(l.price) !== l.list_price && <p className="hint">Menu price {rupees(l.list_price)}. This change is recorded.</p>}
+              </li>
+            ))}
+          </ul>
+
+          <dl className="totals">
+            <dt>Subtotal</dt><dd>{rupees(subtotal)}</dd>
+            <dt><label htmlFor="disc">Discount</label></dt>
+            <dd><input id="disc" type="number" min={0} className="num" value={discount} onChange={e => setDiscount(e.target.value)} placeholder="0" /></dd>
+            <dt className="grand">Total</dt><dd className="grand">{rupees(total)}</dd>
+          </dl>
+
+          <div className="modes" role="radiogroup" aria-label="Paid by">
+            {(['cash', 'upi', 'card'] as const).map(m => (
+              <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{m === 'upi' ? 'UPI' : m[0].toUpperCase() + m.slice(1)}</button>
+            ))}
+          </div>
+          <ErrorText>{error}</ErrorText>
+          <button className="btn btn-primary btn-wide" onClick={save} disabled={saving}>
+            {saving ? 'Saving...' : editId ? 'Save changes' : `Save and send on WhatsApp, ${rupees(total)}`}
+          </button>
+          {customer && !customer.whatsapp_opt_in && !editId && <p className="hint">This customer has not agreed to WhatsApp messages, so the bill will be saved but not sent.</p>}
+        </section>
+      </div>
+    </Page>
+  );
+}

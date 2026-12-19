@@ -1,0 +1,119 @@
+// Routes the public booking website calls. No payment: customers pay at the salon.
+import { Hono } from 'hono';
+import { all, one, run, getSettings, cleanPhone, token, HttpError, type Env } from './db';
+import { findSlots, pickStaffForSlot, serviceTotals, shopHours } from './slots';
+import { queueMessage, cancelMessages, dispatchDue } from './messages';
+import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty, minutesBetween } from './time';
+
+export const pub = new Hono<{ Bindings: Env }>();
+
+pub.get('/info', async c => {
+  const s = await getSettings(c.env.DB);
+  const special = await all(c.env.DB, 'SELECT date, closed, open, close, note FROM special_days WHERE date >= ? ORDER BY date LIMIT 20', todayIst());
+  return c.json({
+    shop_name: s.shop_name, shop_short: s.shop_short, address: s.address, phone: s.phone, whatsapp: s.whatsapp,
+    maps_url: s.maps_url, open: s.open, close: s.close, booking_window_days: Number(s.booking_window_days), special_days: special,
+  });
+});
+
+pub.get('/services', async c => {
+  const rows = await all(c.env.DB, 'SELECT id, category, name, for_whom, price, price_type, duration_min FROM services WHERE active = 1 ORDER BY sort');
+  return c.json(rows);
+});
+
+pub.get('/staff', async c => {
+  const rows = await all(c.env.DB, 'SELECT id, name, role, photo_key FROM staff WHERE active = 1 ORDER BY sort');
+  return c.json(rows);
+});
+
+pub.get('/slots', async c => {
+  const date = c.req.query('date');
+  const serviceIds = (c.req.query('services') ?? '').split(',').map(Number).filter(Boolean);
+  const staff = c.req.query('staff');
+  if (!isDate(date)) throw new HttpError(400, 'Pick a date');
+  const result = await findSlots(c.env.DB, { date, serviceIds, staffId: staff && staff !== 'any' ? Number(staff) : undefined });
+  return c.json(result);
+});
+
+// Dates in the booking window and whether the salon is open, for the date picker.
+pub.get('/days', async c => {
+  const s = await getSettings(c.env.DB);
+  const days = [];
+  for (let i = 0; i <= Number(s.booking_window_days); i++) {
+    const date = addDays(todayIst(), i);
+    const hours = await shopHours(c.env.DB, date, s);
+    days.push({ date, open: !!hours });
+  }
+  return c.json(days);
+});
+
+pub.post('/bookings', async c => {
+  const b = await c.req.json<any>();
+  const db = c.env.DB;
+  const name = String(b.name ?? '').trim();
+  if (name.length < 2) throw new HttpError(400, 'Enter your name');
+  const phone = cleanPhone(b.phone);
+  if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Pick a date and time');
+  const serviceIds: number[] = (b.service_ids ?? []).map(Number);
+  const wantedStaff = b.staff_id && b.staff_id !== 'any' ? Number(b.staff_id) : undefined;
+  const { staffId, duration } = await pickStaffForSlot(db, { date: b.date, time: b.time, serviceIds, staffId: wantedStaff });
+  const { rows } = await serviceTotals(db, serviceIds);
+  const now = nowIst();
+
+  let customer = await one<{ id: number; whatsapp_opt_in: number }>(db, 'SELECT id, whatsapp_opt_in FROM customers WHERE phone = ?', phone);
+  if (!customer) {
+    const res = await run(db, `INSERT INTO customers (phone, name, source, whatsapp_opt_in, opt_in_at, created_at) VALUES (?, ?, 'website', ?, ?, ?)`,
+      phone, name, b.whatsapp_opt_in ? 1 : 0, b.whatsapp_opt_in ? now : null, now);
+    customer = { id: res.meta.last_row_id as number, whatsapp_opt_in: b.whatsapp_opt_in ? 1 : 0 };
+  } else if (b.whatsapp_opt_in && !customer.whatsapp_opt_in) {
+    await run(db, 'UPDATE customers SET whatsapp_opt_in = 1, opt_in_at = ? WHERE id = ?', now, customer.id);
+  }
+
+  const start = `${b.date}T${b.time}`;
+  const cancelToken = token();
+  const appt = await run(db, `INSERT INTO appointments (customer_id, staff_id, start_at, end_at, status, channel, cancel_token, created_at) VALUES (?, ?, ?, ?, 'booked', 'website', ?, ?)`,
+    customer.id, staffId, start, addMinutes(start, duration), cancelToken, now);
+  const apptId = appt.meta.last_row_id as number;
+  for (const r of rows) await run(db, 'INSERT INTO appointment_items (appointment_id, service_id, duration_min, price) VALUES (?, ?, ?, ?)', apptId, r.id, r.duration_min, r.price);
+
+  await queueBookingMessages(c.env, apptId, c.req.header('origin'));
+  return c.json({ id: apptId, cancel_token: cancelToken, start_at: start, staff_id: staffId });
+});
+
+pub.get('/bookings/:token', async c => {
+  const a = await one<any>(c.env.DB,
+    `SELECT a.id, a.start_at, a.end_at, a.status, s.name AS stylist, cu.name AS customer
+     FROM appointments a JOIN staff s ON s.id = a.staff_id JOIN customers cu ON cu.id = a.customer_id WHERE a.cancel_token = ?`, c.req.param('token'));
+  if (!a) throw new HttpError(404, 'Booking not found');
+  a.services = await all(c.env.DB, 'SELECT sv.name, ai.price FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ?', a.id);
+  const s = await getSettings(c.env.DB);
+  a.can_cancel = a.status === 'booked' && minutesBetween(nowIst(), a.start_at) >= Number(s.cancel_before_min);
+  a.cancel_before_min = Number(s.cancel_before_min);
+  return c.json(a);
+});
+
+pub.post('/bookings/:token/cancel', async c => {
+  const db = c.env.DB;
+  const s = await getSettings(db);
+  const a = await one<any>(db, 'SELECT id, start_at, status FROM appointments WHERE cancel_token = ?', c.req.param('token'));
+  if (!a) throw new HttpError(404, 'Booking not found');
+  if (a.status !== 'booked') throw new HttpError(409, 'This booking is already closed');
+  if (minutesBetween(nowIst(), a.start_at) < Number(s.cancel_before_min)) throw new HttpError(409, `Online cancel closes ${Number(s.cancel_before_min) / 60} hours before. Please call ${s.phone}.`);
+  await run(db, `UPDATE appointments SET status = 'cancelled' WHERE id = ?`, a.id);
+  await cancelMessages(db, { refType: 'appointment', refId: a.id });
+  return c.json({ ok: true });
+});
+
+// Confirmation now, reminder the evening before. Shared with counter bookings.
+export async function queueBookingMessages(env: Env, apptId: number, origin?: string) {
+  const db = env.DB;
+  const s = await getSettings(db);
+  const a = await one<any>(db, `SELECT a.*, st.name AS stylist FROM appointments a JOIN staff st ON st.id = a.staff_id WHERE a.id = ?`, apptId);
+  const services = await all<{ name: string }>(db, 'SELECT sv.name FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ?', apptId);
+  const base = env.SITE_URL || s.site_url;
+  const vars = { when: pretty(a.start_at), stylist: a.stylist, services: services.map(x => x.name).join(', '), cancel_url: `${base}/booking/${a.cancel_token}` };
+  const confirmId = await queueMessage(db, { customerId: a.customer_id, template: 'booking_confirmed', vars, refType: 'appointment', refId: apptId });
+  const remindAt = `${addDays(a.start_at.slice(0, 10), -1)}T${s.appointment_reminder_time}`;
+  if (remindAt > nowIst()) await queueMessage(db, { customerId: a.customer_id, template: 'appointment_reminder', vars, scheduledFor: remindAt, refType: 'appointment', refId: apptId });
+  if (confirmId) await dispatchDue(env, [confirmId]);
+}

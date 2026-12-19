@@ -1,0 +1,137 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, mediaUrl, priceLabel, time12, longDate, type Stylist } from '../api';
+import { useSelection } from '../selection';
+import { Header, Footer, BasketBar } from '../parts';
+
+type Filter = 'All' | 'Men' | 'Women';
+
+export function Home() {
+  const { services, info, picked, toggle } = useSelection();
+  const [stylists, setStylists] = useState<Stylist[]>([]);
+  const [filter, setFilter] = useState<Filter>('All');
+
+  useEffect(() => {
+    api<Stylist[]>('/staff').then(setStylists).catch(() => setStylists([]));
+  }, []);
+
+  const groups = useMemo(() => {
+    const visible = services.filter(s => filter === 'All' || s.for_whom === 'All' || s.for_whom === filter);
+    const map = new Map<string, typeof services>();
+    for (const s of visible) map.set(s.category, [...(map.get(s.category) ?? []), s]);
+    return [...map.entries()];
+  }, [services, filter]);
+
+  const closedSoon = info?.special_days.filter(d => d.closed).slice(0, 3) ?? [];
+
+  return (
+    <>
+      <Header />
+      <main>
+        <section className="hero">
+          <div className="hero-text">
+            <h1>Elite Vogue</h1>
+            <p className="hero-sub">Unisex salon and academy lounge in Pollachi</p>
+            <p className="hero-lede">Hair, skin, nails and makeup, one floor up from Arasan Medical, opposite the fire station. Pick your services, choose your stylist and book a time. You pay at the salon.</p>
+            <div className="hero-actions">
+              <a className="btn btn-gold" href="#menu">See prices and book</a>
+              {info && <a className="btn btn-line" href={`tel:+91${info.phone.replace(/\s/g, '')}`}>Call {info.phone}</a>}
+            </div>
+            {info && <p className="hero-hours">Open every day, {time12(info.open)} to {time12(info.close)}</p>}
+          </div>
+          <img className="hero-logo" src="/logo.png" alt="Elite Vogue Salon logo" width={420} height={420} />
+        </section>
+
+        <section className="menu" id="menu" aria-labelledby="menu-title">
+          <div className="menu-head">
+            <h2 id="menu-title">Price list</h2>
+            <p>Tap the services you want, then choose a time. Prices marked "from" depend on hair length and products, and are confirmed at the salon.</p>
+            <div className="segmented" role="radiogroup" aria-label="Show services for">
+              {(['All', 'Men', 'Women'] as Filter[]).map(f => (
+                <button key={f} role="radio" aria-checked={filter === f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>
+                  {f === 'All' ? 'Everyone' : f}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <nav className="menu-index" aria-label="Menu sections">
+            {groups.map(([cat]) => (
+              <a key={cat} href={`#cat-${slug(cat)}`}>{cat}</a>
+            ))}
+          </nav>
+
+          <div className="menu-columns">
+            {groups.map(([cat, items]) => (
+              <section key={cat} className="menu-group" id={`cat-${slug(cat)}`}>
+                <h3>{cat}</h3>
+                <ul>
+                  {items.map(s => {
+                    const on = picked.includes(s.id);
+                    return (
+                      <li key={s.id}>
+                        <button className={`menu-row${on ? ' picked' : ''}`} role="checkbox" aria-checked={on} onClick={() => toggle(s.id)}>
+                          <span className="tick" aria-hidden="true" />
+                          <span className="menu-name">
+                            {s.name}
+                            {s.for_whom !== 'All' && !`${cat} ${s.name}`.toLowerCase().includes(s.for_whom.toLowerCase()) && <span className="for"> ({s.for_whom.toLowerCase()})</span>}
+                          </span>
+                          <span className="leader" aria-hidden="true" />
+                          <span className="menu-price">{priceLabel(s)}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </section>
+
+        {stylists.length > 0 && (
+          <section className="team" aria-labelledby="team-title">
+            <h2 id="team-title">Our stylists</h2>
+            <p>Choose one when you book, or let us give you the first one free.</p>
+            <ul className="team-grid">
+              {stylists.map(s => (
+                <li key={s.id}>
+                  <img src={mediaUrl(s.photo_key)} alt={`Photo of ${s.name}`} loading="lazy" width={200} height={200} />
+                  <strong>{s.name}</strong>
+                  {s.role && <span>{s.role}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="visit" aria-labelledby="visit-title">
+          <h2 id="visit-title">Visit us</h2>
+          {info && (
+            <div className="visit-grid">
+              <div>
+                <p className="visit-address">{info.address}</p>
+                <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Open in Google Maps</a>
+              </div>
+              <div>
+                <p>Open every day, {time12(info.open)} to {time12(info.close)}</p>
+                {closedSoon.length > 0 && (
+                  <p className="muted">Closed on {closedSoon.map(d => longDate(d.date)).join(', ')}</p>
+                )}
+                <p>
+                  Call <a href={`tel:+91${info.phone.replace(/\s/g, '')}`}>{info.phone}</a>
+                  <br />
+                  WhatsApp <a href={`https://wa.me/91${info.whatsapp.replace(/\s/g, '')}`} target="_blank" rel="noreferrer">{info.whatsapp}</a>
+                </p>
+              </div>
+            </div>
+          )}
+          <p className="book-again"><Link to="/book" className="btn btn-gold">Book a visit</Link></p>
+        </section>
+      </main>
+      <Footer />
+      <BasketBar />
+    </>
+  );
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
