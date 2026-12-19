@@ -54,6 +54,13 @@ test('closed day has no slots', async () => {
   assert.equal(r.slots.length, 0);
 });
 
+test('days marks closed special days as closed and other days open', async () => {
+  const closed = new Set((await call('GET', '/api/public/info')).data.special_days.filter(d => d.closed).map(d => d.date));
+  const days = (await call('GET', '/api/public/days')).data;
+  assert.ok(days.some(d => closed.has(d.date)), 'seed should have a closed day inside the window');
+  for (const d of days) assert.equal(d.open, !closed.has(d.date), d.date);
+});
+
 test('bill: stock drops, reminder at 25 days, discount flagged, edit logged, void restores stock', async () => {
   const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Bill Tester' })).data;
   const prodBefore = (await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty;

@@ -23,3 +23,7 @@ SITE_URL = "https://elitevogue.shyanpaul7.workers.dev"
 
 [triggers]
 crons = ["*/15 * * * *"]
+
+# Run the Worker near the D1 database: every API call makes several sequential queries.
+[placement]
+mode = "smart"

@@ -1,7 +1,7 @@
 // Routes the public booking website calls. No payment: customers pay at the salon.
 import { Hono } from 'hono';
 import { all, one, run, getSettings, cleanPhone, token, HttpError, type Env } from './db';
-import { findSlots, pickStaffForSlot, serviceTotals, shopHours } from './slots';
+import { findSlots, pickStaffForSlot, serviceTotals } from './slots';
 import { queueMessage, cancelMessages, dispatchDue } from './messages';
 import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty, minutesBetween } from './time';
 
@@ -38,12 +38,12 @@ pub.get('/slots', async c => {
 // Dates in the booking window and whether the salon is open, for the date picker.
 pub.get('/days', async c => {
   const s = await getSettings(c.env.DB);
-  const days = [];
-  for (let i = 0; i <= Number(s.booking_window_days); i++) {
-    const date = addDays(todayIst(), i);
-    const hours = await shopHours(c.env.DB, date, s);
-    days.push({ date, open: !!hours });
-  }
+  const today = todayIst();
+  const windowDays = Number(s.booking_window_days);
+  const closed = new Set((await all<{ date: string }>(
+    c.env.DB, 'SELECT date FROM special_days WHERE closed = 1 AND date BETWEEN ? AND ?', today, addDays(today, windowDays),
+  )).map(r => r.date));
+  const days = Array.from({ length: windowDays + 1 }, (_, i) => addDays(today, i)).map(date => ({ date, open: !closed.has(date) }));
   return c.json(days);
 });
 
