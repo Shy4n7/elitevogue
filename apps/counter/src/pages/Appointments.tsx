@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, isQueued, customerRef, time12, todayIst, addDays, niceDate, type Customer, type Service, type Staff } from '../api';
-import { CustomerPicker, ErrorText, Page, toast, useLoad } from '../ui';
+import { CustomerPicker, ErrorText, Page, toast, useLoad, useSubmitOnce } from '../ui';
 
 export function Appointments() {
   const [params, setParams] = useSearchParams();
@@ -12,8 +12,17 @@ export function Appointments() {
   const navigate = useNavigate();
 
   async function setStatus(id: number, status: string) {
-    await api(`/appointments/${id}`, { method: 'PUT', body: { status } });
-    toast(status === 'cancelled' ? 'Booking cancelled. Its reminder will not go out.' : `Marked ${status}.`);
+    try {
+      await api(`/appointments/${id}`, { method: 'PUT', body: { status } });
+    } catch (e) {
+      return toast((e as Error).message);
+    }
+    const undo = async () => {
+      await api(`/appointments/${id}`, { method: 'PUT', body: { status: 'booked' } });
+      toast('Booking is back on.');
+      reload();
+    };
+    toast(status === 'cancelled' ? 'Booking cancelled. Its reminder will not go out.' : `Marked ${status}.`, status === 'done' ? undefined : { undo });
     reload();
   }
 
@@ -83,12 +92,14 @@ function NewBooking({ defaultDate, onDone, onCancel }: { defaultDate: string; on
     return t ? services.filter(s => s.active && s.name.toLowerCase().includes(t) && !picked.includes(s.id)).slice(0, 8) : [];
   }, [q, services, picked]);
 
+  const submit = useSubmitOnce();
   async function save() {
     setError('');
     if (!customer) return setError('Pick the customer.');
     if (!time) return setError('Pick a time.');
     try {
-      const r = await api('/appointments', { method: 'POST', body: { ...customerRef(customer), service_ids: picked, staff_id: staffId, date, time }, offlineLabel: `Booking for ${customer.name}, ${niceDate(date)} ${time12(time)}` });
+      const r = await submit(once => api('/appointments', { method: 'POST', body: { ...customerRef(customer), service_ids: picked, staff_id: staffId, date, time }, offlineLabel: `Booking for ${customer.name}, ${niceDate(date)} ${time12(time)}`, once }));
+      if (r === undefined) return;
       toast(isQueued(r) ? 'No internet. The booking is saved on this PC and is made when the internet is back.' : 'Booked. Confirmation sent on WhatsApp.');
       onDone(date);
     } catch (e) {
@@ -107,7 +118,12 @@ function NewBooking({ defaultDate, onDone, onCancel }: { defaultDate: string; on
           <ul className="chips">
             {picked.map(id => {
               const s = services.find(x => x.id === id);
-              return <li key={id}>{s?.name}<button className="link" onClick={() => setPicked(p => p.filter(x => x !== id))} aria-label={`Remove ${s?.name}`}>Remove</button></li>;
+              const removeService = () => {
+                const at = picked.indexOf(id);
+                setPicked(p => p.filter(x => x !== id));
+                toast(`Removed ${s?.name}.`, { undo: () => setPicked(p => (p.includes(id) ? p : [...p.slice(0, at), id, ...p.slice(at)])) });
+              };
+              return <li key={id}>{s?.name}<button className="link" onClick={removeService} aria-label={`Remove ${s?.name}`}>Remove</button></li>;
             })}
           </ul>
           <input className="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search and add a service" />

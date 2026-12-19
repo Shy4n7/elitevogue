@@ -39,18 +39,52 @@ export function Flag({ kind }: { kind: string }) {
   return <span className={`flag flag-${kind.replace(/\s/g, '-')}`}>{FLAG_LABELS[kind] ?? kind}</span>;
 }
 
-// A toast that says what just happened.
-let pushToast: (t: string) => void = () => {};
-export function toast(t: string) { pushToast(t); }
+// One save at a time per form. Repeat clicks are ignored, and the request carries a key so the
+// API applies it once even if it arrives twice. A new key is made after each finished save.
+export function useSubmitOnce() {
+  const busy = useRef(false);
+  const key = useRef(crypto.randomUUID());
+  return async function submit<T>(fn: (once: string) => Promise<T>): Promise<T | undefined> {
+    if (busy.current) return undefined;
+    busy.current = true;
+    try {
+      const r = await fn(key.current);
+      key.current = crypto.randomUUID();
+      return r;
+    } finally {
+      busy.current = false;
+    }
+  };
+}
+
+// A toast that says what just happened. After a remove it offers Undo for a few seconds.
+type ToastMsg = { text: string; undo?: () => void | Promise<void> };
+let pushToast: (t: ToastMsg) => void = () => {};
+export function toast(text: string, opts?: { undo?: () => void | Promise<void> }) { pushToast({ text, undo: opts?.undo }); }
 export function Toaster() {
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState<ToastMsg | null>(null);
   const timer = useRef<number>();
   pushToast = t => {
     setMsg(t);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setMsg(''), 3200);
+    timer.current = window.setTimeout(() => setMsg(null), t.undo ? 8000 : 3200);
   };
-  return <div className={`toast${msg ? ' show' : ''}`} role="status" aria-live="polite">{msg}</div>;
+  async function undo() {
+    const fn = msg?.undo;
+    setMsg(null);
+    if (!fn) return;
+    try {
+      await fn();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  return (
+    <div className={`toast${msg ? ' show' : ''}`} role="status" aria-live="polite">
+      {msg?.text}
+      {msg?.undo && <button className="toast-undo" onClick={undo}>Undo</button>}
+    </div>
+  );
 }
 
 // Find a customer by the last digits of their phone or by name, or add a new one.
@@ -60,6 +94,7 @@ export function CustomerPicker({ value, onChange }: { value: Customer | null; on
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', gender: '', whatsapp_opt_in: true });
   const [error, setError] = useState('');
+  const submit = useSubmitOnce();
 
   useEffect(() => {
     if (q.trim().length < 2) return setResults([]);
@@ -71,7 +106,8 @@ export function CustomerPicker({ value, onChange }: { value: Customer | null; on
     e.preventDefault();
     setError('');
     try {
-      const r = await api<Customer | Queued>('/customers', { method: 'POST', body: { ...form, gender: form.gender || null }, offlineLabel: `New customer ${form.name}, ${form.phone}` });
+      const r = await submit(once => api<Customer | Queued>('/customers', { method: 'POST', body: { ...form, gender: form.gender || null }, offlineLabel: `New customer ${form.name}, ${form.phone}`, once }));
+      if (!r) return;
       if (isQueued(r)) {
         onChange({ id: -Date.now(), phone: form.phone, name: form.name, gender: form.gender || null, birthday: null, notes: null, whatsapp_opt_in: form.whatsapp_opt_in ? 1 : 0, reminders_paused: 0, source: 'walk-in' });
         setAdding(false);

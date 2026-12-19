@@ -132,3 +132,77 @@ test('offline bill: replay runs once, keeps the time it was made, and adds the n
   const future = await call('POST', '/api/bills', body, { 'X-Counter-Key': KEY, 'X-Queued-At': '2099-01-01T10:00' });
   assert.notEqual(future.data.created_at, '2099-01-01T10:00', 'a time in the future is ignored');
 });
+
+test('anxious biller: bad numbers are refused clearly, never saved as a free or broken bill', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Anxious Biller' })).data;
+  const svc = { kind: 'service', service_id: 1, staff_id: 1 };
+  const bill = (extra, items = [svc]) => call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'cash', items, ...extra });
+  const refused = async (label, r, status = 400) => { const x = await r; assert.equal(x.status, status, `${label}: ${JSON.stringify(x.data)}`); assert.ok(x.data.error, label); };
+  await refused('qty abc', bill({}, [{ ...svc, qty: 'abc' }]));
+  await refused('qty 0', bill({}, [{ ...svc, qty: 0 }]));
+  await refused('qty -3', bill({}, [{ ...svc, qty: -3 }]));
+  await refused('qty 1.5', bill({}, [{ ...svc, qty: 1.5 }]));
+  await refused('cleared price box', bill({}, [{ ...svc, price: '' }]));
+  await refused('unknown stylist', bill({}, [{ ...svc, staff_id: 999 }]));
+  await refused('discount above the bill', bill({ discount: 500 }));
+  await refused('negative discount', bill({ discount: -100 }));
+  await refused('discount abc', bill({ discount: 'abc' }));
+  const stock = (await call('GET', '/api/products')).data.find(p => p.id === 1).stock_qty;
+  await refused('more than in stock', bill({}, [{ kind: 'product', product_id: 1, qty: stock + 1 }]));
+  assert.equal((await call('GET', `/api/customers/${c.id}`)).data.bills.length, 0, 'nothing was saved');
+  assert.equal((await bill({ discount: 300 })).data.total, 0, 'a discount equal to the bill is allowed');
+});
+
+test('anxious biller: three quick clicks on Save make one bill; a refused save can be fixed and resent', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Triple Clicker' })).data;
+  const headers = { 'X-Counter-Key': KEY, 'X-Idempotency-Key': `click-${c.id}` };
+  const body = { customer_id: c.id, payment_mode: 'upi', items: [{ kind: 'service', service_id: 1, staff_id: 1 }] };
+  const bad = await call('POST', '/api/bills', { ...body, discount: 9999 }, headers);
+  assert.equal(bad.status, 400);
+  const clicks = await Promise.all([1, 2, 3].map(() => call('POST', '/api/bills', body, headers)));
+  assert.ok(clicks.some(r => r.status === 200), JSON.stringify(clicks.map(r => r.status)));
+  for (const r of clicks) assert.ok(r.status === 200 || (r.status === 409 && r.data.pending), JSON.stringify(r.data));
+  assert.equal((await call('GET', `/api/customers/${c.id}`)).data.bills.length, 1);
+});
+
+test('anxious biller: a booking is billed once, and a billed booking cannot be cancelled', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Booking Biller' })).data;
+  const date = await openDateFor(1);
+  const time = (await call('GET', `/api/slots?date=${date}&services=1&staff=1`)).data.slots.at(-1).time;
+  const appt = (await call('POST', '/api/appointments', { customer_id: c.id, service_ids: [1], staff_id: 1, date, time })).data;
+  const body = { customer_id: c.id, appointment_id: appt.id, payment_mode: 'cash', items: [{ kind: 'service', service_id: 1, staff_id: 1 }] };
+  const first = await call('POST', '/api/bills', body);
+  assert.equal(first.status, 200);
+  const second = await call('POST', '/api/bills', body);
+  assert.equal(second.status, 409);
+  assert.match(second.data.error, new RegExp(first.data.bill_no));
+  assert.equal((await call('PUT', `/api/appointments/${appt.id}`, { status: 'cancelled' })).status, 409);
+});
+
+test('undo a cancelled booking: reminder comes back once, and not if the slot was taken meanwhile', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Undo Booker' })).data;
+  const date = await openDateFor(1);
+  const time = (await call('GET', `/api/slots?date=${date}&services=1&staff=1`)).data.slots.at(-2).time;
+  const appt = (await call('POST', '/api/appointments', { customer_id: c.id, service_ids: [1], staff_id: 1, date, time })).data;
+  await call('PUT', `/api/appointments/${appt.id}`, { status: 'cancelled' });
+  assert.equal((await call('PUT', `/api/appointments/${appt.id}`, { status: 'booked' })).status, 200);
+  assert.equal((await call('PUT', `/api/appointments/${appt.id}`, { status: 'booked' })).status, 200);
+  const msgs = (await call('GET', `/api/customers/${c.id}`)).data.messages;
+  assert.equal(msgs.filter(m => m.template === 'booking_confirmed').length, 1, 'confirmation not re-sent');
+  assert.equal(msgs.filter(m => m.template === 'appointment_reminder' && m.status === 'scheduled').length, 1);
+
+  await call('PUT', `/api/appointments/${appt.id}`, { status: 'cancelled' });
+  const other = (await call('POST', '/api/customers', { phone: phone(), name: 'Slot Taker' })).data;
+  assert.equal((await call('POST', '/api/appointments', { customer_id: other.id, service_ids: [1], staff_id: 1, date, time })).status, 200);
+  assert.equal((await call('PUT', `/api/appointments/${appt.id}`, { status: 'booked' })).status, 409);
+});
+
+test('undo a removed closed day puts it back', async () => {
+  const date = istDate(20);
+  await call('POST', '/api/special-days', { date, closed: false, open: '11:00', close: '15:00', note: 'Half day' });
+  await call('DELETE', `/api/special-days/${date}`);
+  await call('POST', '/api/special-days', { date, closed: false, open: '11:00', close: '15:00', note: 'Half day' });
+  const day = (await call('GET', '/api/special-days')).data.find(d => d.date === date);
+  assert.deepEqual([day.closed, day.open, day.close, day.note], [0, '11:00', '15:00', 'Half day']);
+  await call('DELETE', `/api/special-days/${date}`);
+});

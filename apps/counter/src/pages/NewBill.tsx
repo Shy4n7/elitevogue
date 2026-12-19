@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, rupees, isQueued, customerRef, type Queued, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
-import { CustomerPicker, ErrorText, Page, toast, useLoad } from '../ui';
+import { CustomerPicker, ErrorText, Page, toast, useLoad, useSubmitOnce } from '../ui';
 
-type Line = BillItem & { key: number; list_price: number; price_type?: string };
+// price is '' while the price box is empty, so a cleared box is not saved as a free service.
+type Line = Omit<BillItem, 'price'> & { price: number | ''; key: number; list_price: number; price_type?: string };
 let nextKey = 1;
 
 // New bill, or editing a saved one (/bills/:id/edit). Bills go to the customer on WhatsApp; nothing is printed.
@@ -52,8 +53,12 @@ export function NewBill() {
   }, [appointmentId, editId, services.length]);
 
   const subtotal = lines.reduce((n, l) => n + l.qty * (Number(l.price) || 0), 0);
-  const disc = Math.min(Number(discount) || 0, subtotal);
-  const total = subtotal - disc;
+  const disc = Number(discount) || 0;
+  const discError = disc < 0 ? 'The discount cannot be below zero.' : disc > subtotal ? `The discount is more than the bill (${rupees(subtotal)}).` : '';
+  const total = Math.max(0, subtotal - disc);
+  const submit = useSubmitOnce();
+  // A save error is about the bill as it was; once the biller changes it, the message goes.
+  useEffect(() => setError(''), [lines, discount, mode, customer]);
 
   const matches = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -77,20 +82,30 @@ export function NewBill() {
     setQ('');
   }
   const update = (key: number, patch: Partial<Line>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
-  const remove = (key: number) => setLines(ls => ls.filter(l => l.key !== key));
+  function remove(key: number) {
+    const at = lines.findIndex(l => l.key === key);
+    const line = lines[at];
+    if (!line) return;
+    setLines(ls => ls.filter(l => l.key !== key));
+    toast(`Removed ${line.name}.`, { undo: () => setLines(ls => (ls.some(l => l.key === key) ? ls : [...ls.slice(0, at), line, ...ls.slice(at)])) });
+  }
 
   async function save() {
     setError('');
     if (!customer) return setError('Pick the customer first.');
     if (!lines.length) return setError('Add at least one service or product.');
     if (!mode) return setError('Pick how the customer paid: cash, UPI or card.');
+    const unpriced = lines.find(l => l.price === '');
+    if (unpriced) return setError(`Enter the price for ${unpriced.name}.`);
+    if (discError) return setError(discError);
     setSaving(true);
     const items = lines.map(l => ({ kind: l.kind, service_id: l.service_id, product_id: l.product_id, staff_id: l.staff_id || undefined, qty: l.qty, price: Number(l.price) }));
     try {
       const offlineLabel = `${editId ? `Edit to bill ${billNo}` : 'Bill'} for ${customer.name}, ${rupees(total)}`;
-      const bill = editId
-        ? await api<Bill | Queued>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode }, offlineLabel })
-        : await api<Bill | Queued>('/bills', { method: 'POST', body: { ...customerRef(customer), appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode }, offlineLabel });
+      const bill = await submit(once => (editId
+        ? api<Bill | Queued>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode }, offlineLabel, once })
+        : api<Bill | Queued>('/bills', { method: 'POST', body: { ...customerRef(customer), appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode }, offlineLabel, once })));
+      if (!bill) return;
       if (isQueued(bill)) {
         toast('No internet. The bill is saved on this PC and goes out on WhatsApp when the internet is back.');
         return navigate('/bills');
@@ -168,7 +183,7 @@ export function NewBill() {
                   ) : (
                     <label className="inline">Qty<input type="number" min={1} value={l.qty} onChange={e => update(l.key, { qty: Math.max(1, Number(e.target.value)) })} className="num" /></label>
                   )}
-                  <label className="inline">₹<input type="number" min={0} value={l.price} onChange={e => update(l.key, { price: Number(e.target.value) })} className={`num${Number(l.price) !== l.list_price ? ' changed' : ''}`} aria-label="Price" /></label>
+                  <label className="inline">₹<input type="number" min={0} value={l.price} onChange={e => update(l.key, { price: e.target.value === '' ? '' : Number(e.target.value) })} className={`num${Number(l.price) !== l.list_price ? ' changed' : ''}`} aria-label="Price" /></label>
                 </div>
                 {l.price_type === 'From' && <p className="hint">Starting price. Enter the final price.</p>}
                 {Number(l.price) !== l.list_price && <p className="hint">Menu price {rupees(l.list_price)}. This change is recorded.</p>}
@@ -179,7 +194,8 @@ export function NewBill() {
           <dl className="totals">
             <dt>Subtotal</dt><dd>{rupees(subtotal)}</dd>
             <dt><label htmlFor="disc">Discount</label></dt>
-            <dd><input id="disc" type="number" min={0} className="num" value={discount} onChange={e => setDiscount(e.target.value)} placeholder="0" /></dd>
+            <dd><input id="disc" type="number" min={0} className={`num${discError ? ' bad' : ''}`} value={discount} onChange={e => setDiscount(e.target.value)} placeholder="0" aria-invalid={!!discError} aria-describedby="disc-error" /></dd>
+            {discError && <dd id="disc-error" className="field-error">{discError}</dd>}
             <dt className="grand">Total</dt><dd className="grand">{rupees(total)}</dd>
           </dl>
 
@@ -189,7 +205,7 @@ export function NewBill() {
             ))}
           </div>
           <ErrorText>{error}</ErrorText>
-          <button className="btn btn-primary btn-wide" onClick={save} disabled={saving}>
+          <button className="btn btn-primary btn-wide" onClick={save} disabled={saving || !!discError}>
             {saving ? 'Saving...' : editId ? 'Save changes' : `Save and send on WhatsApp, ${rupees(total)}`}
           </button>
           {customer && !customer.whatsapp_opt_in && !editId && <p className="hint">This customer has not agreed to WhatsApp messages, so the bill will be saved but not sent.</p>}

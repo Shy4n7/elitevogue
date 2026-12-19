@@ -81,6 +81,39 @@ test('local counter caches reads, queues day-to-day writes offline and sends the
   }
 });
 
+test('a double click offline queues one change, and a change still being saved is retried, not failed', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-'));
+  const api = fakeApi();
+  const apiUrl = await listen(api.server);
+  const counter = createCounter({ api: apiUrl, key: 'k1', distDir: dataDir, dataDir, timeoutMs: 2000 });
+  const base = await listen(counter.server);
+  const post = () => fetch(`${base}/api/bills`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': 'draft-1' }, body: '{"customer_id":1}' });
+  try {
+    api.state.down = true;
+    assert.equal((await post()).status, 202);
+    assert.equal((await post()).status, 202);
+    const status = await (await fetch(`${base}/local/status`)).json();
+    assert.equal(status.waiting.length, 1);
+    assert.equal(status.waiting[0].id, 'draft-1', 'the browser key is kept');
+
+    api.state.down = false;
+    api.state.reply = () => [409, { error: 'Still saving this. Please wait a moment.', pending: true }];
+    await counter.flush();
+    let s = await (await fetch(`${base}/local/status`)).json();
+    assert.equal(s.waiting.length, 1, 'still waiting');
+    assert.equal(s.failed.length, 0);
+
+    api.state.reply = () => [200, { id: 9 }];
+    await counter.flush();
+    s = await (await fetch(`${base}/local/status`)).json();
+    assert.equal(s.waiting.length, 0);
+    assert.equal(api.state.seen.at(-1).headers['x-idempotency-key'], 'draft-1');
+  } finally {
+    counter.server.close();
+    api.server.close();
+  }
+});
+
 test('static files cannot escape the app folder', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-dist-'));
   fs.writeFileSync(path.join(dir, 'index.html'), 'APP');

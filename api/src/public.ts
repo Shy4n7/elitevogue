@@ -105,14 +105,14 @@ pub.post('/bookings/:token/cancel', async c => {
 });
 
 // Confirmation now, reminder the evening before. Shared with counter bookings.
-export async function queueBookingMessages(env: Env, apptId: number, origin?: string) {
+export async function queueBookingMessages(env: Env, apptId: number, origin?: string, { confirm = true } = {}) {
   const db = env.DB;
   const s = await getSettings(db);
   const a = await one<any>(db, `SELECT a.*, st.name AS stylist FROM appointments a JOIN staff st ON st.id = a.staff_id WHERE a.id = ?`, apptId);
   const services = await all<{ name: string }>(db, 'SELECT sv.name FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ?', apptId);
   const base = env.SITE_URL || s.site_url;
   const vars = { when: pretty(a.start_at), stylist: a.stylist, services: services.map(x => x.name).join(', '), cancel_url: `${base}/booking/${a.cancel_token}` };
-  const confirmId = await queueMessage(db, { customerId: a.customer_id, template: 'booking_confirmed', vars, refType: 'appointment', refId: apptId });
+  const confirmId = confirm ? await queueMessage(db, { customerId: a.customer_id, template: 'booking_confirmed', vars, refType: 'appointment', refId: apptId }) : null;
   const remindAt = `${addDays(a.start_at.slice(0, 10), -1)}T${s.appointment_reminder_time}`;
   if (remindAt > nowIst()) await queueMessage(db, { customerId: a.customer_id, template: 'appointment_reminder', vars, scheduledFor: remindAt, refType: 'appointment', refId: apptId });
   if (confirmId) await dispatchDue(env, [confirmId]);

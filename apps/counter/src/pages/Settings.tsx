@@ -74,9 +74,18 @@ function SpecialDays() {
       setError((err as Error).message);
     }
   }
-  async function remove(date: string) {
-    await api(`/special-days/${date}`, { method: 'DELETE' });
-    toast(`${niceDate(date)} is a normal day again.`);
+  async function remove(d: { date: string; closed: number; open: string | null; close: string | null; note: string | null }) {
+    try {
+      await api(`/special-days/${d.date}`, { method: 'DELETE' });
+    } catch (err) {
+      return toast((err as Error).message);
+    }
+    const undo = async () => {
+      await api('/special-days', { method: 'POST', body: { date: d.date, closed: !!d.closed, open: d.open, close: d.close, note: d.note } });
+      toast(`${niceDate(d.date)} is back as it was.`);
+      reload();
+    };
+    toast(`${niceDate(d.date)} is a normal day again.`, { undo });
     reload();
   }
 
@@ -101,7 +110,7 @@ function SpecialDays() {
         {(data ?? []).map(d => (
           <li key={d.date} className="row spread">
             <span><strong>{niceDate(d.date)}</strong> {d.closed ? 'closed' : `${time12(d.open)} to ${time12(d.close)}`}{d.note ? `, ${d.note}` : ''}</span>
-            <button className="link" onClick={() => remove(d.date)}>Remove</button>
+            <button className="link" onClick={() => remove(d)}>Remove</button>
           </li>
         ))}
         {data && !data.length && <li className="muted">No closed days coming up.</li>}

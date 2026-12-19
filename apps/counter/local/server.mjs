@@ -38,6 +38,8 @@ const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 };
+// The API is still saving an earlier copy of this change; try again on the next round.
+const isPending = r => r.status === 409 && (() => { try { return JSON.parse(r.data.toString()).pending === true; } catch { return false; } })();
 const readBody = req => new Promise((resolve, reject) => {
   const chunks = [];
   req.on('data', c => chunks.push(c)).on('end', () => resolve(Buffer.concat(chunks))).on('error', reject);
@@ -83,7 +85,7 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
       while (queue.length) {
         const item = queue[0];
         const r = await upstream(item.method, item.path, { body: Buffer.from(item.body, 'base64'), contentType: item.contentType, id: item.id, queuedAt: item.queuedAt });
-        if (!r) break;
+        if (!r || isPending(r)) break;
         const alreadyThere = item.method === 'POST' && item.path === '/api/customers' && r.status === 409;
         if (r.status >= 400 && !alreadyThere) {
           const error = (() => { try { return JSON.parse(r.data.toString()).error; } catch { return `Error ${r.status}`; } })();
@@ -116,9 +118,10 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
 
     const body = await readBody(req);
     const contentType = req.headers['content-type'];
+    const id = String(req.headers['x-idempotency-key'] ?? '').slice(0, 100) || randomUUID();
     if (queue.length) await flush();
     if (!queue.length) {
-      const r = await upstream(req.method, pathAndQuery, { body, contentType, id: randomUUID() });
+      const r = await upstream(req.method, pathAndQuery, { body, contentType, id });
       if (r) {
         res.writeHead(r.status, { 'Content-Type': r.type });
         return res.end(r.data);
@@ -126,7 +129,8 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
     }
     if (!canQueue(req.method, url.pathname)) return json(res, 503, { error: 'No internet. This change needs the internet; try again when it is back.' });
     const label = String(req.headers['x-offline-label'] ? decodeURIComponent(req.headers['x-offline-label']) : `${req.method} ${url.pathname}`).slice(0, 200);
-    queue = [...queue, { id: randomUUID(), method: req.method, path: pathAndQuery, body: body.toString('base64'), contentType, label, queuedAt: istLocal(now()) }];
+    if (queue.some(q => q.id === id)) return json(res, 202, { queued: true });
+    queue = [...queue, { id, method: req.method, path: pathAndQuery, body: body.toString('base64'), contentType, label, queuedAt: istLocal(now()) }];
     writeJson(files.queue, queue);
     return json(res, 202, { queued: true });
   }

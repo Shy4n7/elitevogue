@@ -109,7 +109,7 @@ function StaffEditor({ s, services, onDone }: { s: Staff; services: Service[]; o
             <input type="date" value={leaveDate} onChange={e => setLeaveDate(e.target.value)} />
             <button className="btn btn-small" onClick={() => { if (leaveDate && !leaves.includes(leaveDate)) setLeaves([...leaves, leaveDate].sort()); setLeaveDate(''); }}>Add leave</button>
           </div>
-          <ul className="chips">{leaves.map(d => <li key={d}>{niceDate(d)}<button className="link" onClick={() => setLeaves(leaves.filter(x => x !== d))}>Remove</button></li>)}</ul>
+          <ul className="chips">{leaves.map(d => <li key={d}>{niceDate(d)}<button className="link" onClick={() => { setLeaves(ls => ls.filter(x => x !== d)); toast(`Removed leave on ${niceDate(d)}. Save to keep it.`, { undo: () => setLeaves(ls => (ls.includes(d) ? ls : [...ls, d].sort())) }); }}>Remove</button></li>)}</ul>
         </div>
       </div>
       <h3>Services {f.name} does</h3>

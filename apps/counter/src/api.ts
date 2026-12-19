@@ -8,9 +8,10 @@ export const isQueued = (r: unknown): r is Queued => !!r && (r as Queued).queued
 export const customerRef = (c: Customer) =>
   c.id > 0 ? { customer_id: c.id } : { customer: { name: c.name, phone: c.phone, gender: c.gender, whatsapp_opt_in: !!c.whatsapp_opt_in } };
 
-export async function api<T = any>(path: string, init?: { method?: string; body?: unknown; raw?: Blob; offlineLabel?: string }): Promise<T> {
+export async function api<T = any>(path: string, init?: { method?: string; body?: unknown; raw?: Blob; offlineLabel?: string; once?: string }): Promise<T> {
   const headers: Record<string, string> = init?.raw ? { 'Content-Type': init.raw.type } : init?.body ? { 'Content-Type': 'application/json' } : {};
   if (init?.offlineLabel) headers['X-Offline-Label'] = encodeURIComponent(init.offlineLabel);
+  if (init?.once) headers['X-Idempotency-Key'] = init.once;
   const res = await fetch(`${BASE}/api${path}`, {
     method: init?.method ?? 'GET',
     headers,

@@ -359,8 +359,15 @@ counter.put('/appointments/:id', async c => {
   if (!a) throw new HttpError(404, 'Appointment not found');
   if (b.status) {
     if (!['booked', 'done', 'cancelled', 'no-show'].includes(b.status)) throw new HttpError(400, 'Bad status');
+    if (b.status === 'cancelled' && (await one(db, `SELECT id FROM bills WHERE appointment_id = ? AND status = 'active'`, id))) throw new HttpError(409, 'This booking is already billed. Void the bill if it was a mistake.');
+    const reopening = b.status === 'booked' && (a.status === 'cancelled' || a.status === 'no-show');
+    if (reopening) {
+      const clash = await one(db, `SELECT id FROM appointments WHERE staff_id = ? AND id != ? AND status IN ('booked', 'done') AND start_at < ? AND end_at > ?`, a.staff_id, id, a.end_at, a.start_at);
+      if (clash) throw new HttpError(409, 'That time has been booked by someone else since. Make a new booking instead.');
+    }
     await run(db, 'UPDATE appointments SET status = ? WHERE id = ?', b.status, id);
     if (b.status !== 'booked') await cancelMessages(db, { refType: 'appointment', refId: id, template: 'appointment_reminder' });
+    if (reopening) await queueBookingMessages(c.env, id, undefined, { confirm: false });
   }
   if (b.date && b.time) {
     const serviceIds = (await all<any>(db, 'SELECT service_id FROM appointment_items WHERE appointment_id = ?', id)).map(r => r.service_id);
@@ -381,7 +388,10 @@ async function priceItems(db: D1Database, items: BillItemIn[]) {
   if (!items?.length) throw new HttpError(400, 'Add at least one service or product');
   const out = [];
   for (const it of items) {
-    const qty = Math.max(1, Number(it.qty ?? 1));
+    const qty = Number(it.qty ?? 1);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 1000) throw new HttpError(400, 'Check the quantities');
+    if (it.price === null || (typeof it.price === 'string' && (it.price as string).trim() === '')) throw new HttpError(400, 'Enter a price for every line');
+    if (it.staff_id && !(await one(db, 'SELECT id FROM staff WHERE id = ?', Number(it.staff_id)))) throw new HttpError(400, 'Pick a stylist from the list');
     if (it.kind === 'service') {
       const sv = await one<any>(db, 'SELECT id, name, price FROM services WHERE id = ?', Number(it.service_id));
       if (!sv) throw new HttpError(400, 'Unknown service');
@@ -398,10 +408,22 @@ async function priceItems(db: D1Database, items: BillItemIn[]) {
   return out;
 }
 
-function totals(items: { qty: number; price: number }[], discount: number) {
+function totals(items: { qty: number; price: number }[], discount: unknown) {
   const subtotal = items.reduce((n, it) => n + it.qty * it.price, 0);
-  const d = Math.max(0, Math.min(Math.round(discount || 0), subtotal));
-  return { subtotal, discount: d, total: subtotal - d };
+  const d = discount === '' || discount === null || discount === undefined ? 0 : Number(discount);
+  if (!Number.isFinite(d) || d < 0) throw new HttpError(400, 'Check the discount');
+  if (d > subtotal) throw new HttpError(400, 'The discount is more than the bill');
+  return { subtotal, discount: Math.round(d), total: subtotal - Math.round(d) };
+}
+
+// Products sold must be on the shelf. On an edit, what the bill already took counts as available.
+async function checkStock(db: D1Database, items: { kind: string; product_id: number | null; name: string; qty: number }[], alreadyTaken: { product_id: number; qty: number }[] = []) {
+  for (const it of items.filter(x => x.kind === 'product')) {
+    const p = await one<{ stock_qty: number }>(db, 'SELECT stock_qty FROM products WHERE id = ?', it.product_id);
+    const held = alreadyTaken.filter(x => x.product_id === it.product_id).reduce((n, x) => n + x.qty, 0);
+    const wanted = items.filter(x => x.product_id === it.product_id).reduce((n, x) => n + x.qty, 0);
+    if (p && wanted > p.stock_qty + held) throw new HttpError(400, `Only ${p.stock_qty + held} of ${it.name} in stock`);
+  }
 }
 
 async function nextBillNo(db: D1Database) {
@@ -421,7 +443,12 @@ counter.post('/bills', async c => {
   const customer = await customerFor(c.env, b, now);
   if (!customer) throw new HttpError(400, 'Pick a customer');
   const items = await priceItems(db, b.items);
-  const t = totals(items, Number(b.discount ?? 0));
+  const t = totals(items, b.discount);
+  await checkStock(db, items);
+  if (b.appointment_id) {
+    const billed = await one<{ bill_no: string }>(db, `SELECT bill_no FROM bills WHERE appointment_id = ? AND status = 'active'`, Number(b.appointment_id));
+    if (billed) throw new HttpError(409, `This booking is already billed as ${billed.bill_no}`);
+  }
   const billNo = await nextBillNo(db);
   // Price changes at the counter are allowed; they are recorded so bill history can highlight them.
   const priceChanges = items.filter(it => it.price !== it.list_price).map(it => ({ item: it.name, list: it.list_price, charged: it.price }));
@@ -505,7 +532,8 @@ counter.put('/bills/:id', async c => {
   const items = await priceItems(db, b.items);
   const mode = b.payment_mode ?? old.payment_mode;
   if (!MODES.includes(mode)) throw new HttpError(400, 'Pick cash, UPI or card');
-  const t = totals(items, Number(b.discount ?? old.discount));
+  const t = totals(items, b.discount ?? old.discount);
+  await checkStock(db, items, old.items.filter((x: any) => x.kind === 'product'));
   const now = madeAt(c);
   for (const it of old.items) if (it.kind === 'product') await stockMove(db, it.product_id, it.qty, id, now);
   await run(db, 'DELETE FROM bill_items WHERE bill_id = ?', id);

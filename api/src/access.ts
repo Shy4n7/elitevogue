@@ -23,17 +23,29 @@ export async function requireCounterKey(c: Ctx, next: Next) {
   return next();
 }
 
-// A write replayed with the same key gets the first answer back instead of running twice.
+// A write sent twice with the same key (a double click, or a replay after a dropped connection)
+// runs once. The key is claimed before the work starts, so a copy arriving meanwhile is turned
+// away; a refused write releases it so the corrected form can be sent again.
 export async function idempotent(c: Ctx, next: Next) {
   const key = c.req.header(IDEMPOTENCY_HEADER);
   if (c.req.method === 'GET' || !key) return next();
   if (key.length > 100) return c.json({ error: 'Bad request id' }, 400);
-  const seen = await c.env.DB.prepare('SELECT status, body FROM idempotency WHERE key = ?').bind(key).first<{ status: number; body: string }>();
-  if (seen) return c.body(seen.body, seen.status as 200, { 'Content-Type': 'application/json' });
-  await next();
-  if (c.res.status >= 500) return;
-  const body = await c.res.clone().text();
-  await c.env.DB.prepare('INSERT OR IGNORE INTO idempotency (key, status, body, at) VALUES (?, ?, ?, ?)').bind(key, c.res.status, body, nowIst()).run();
+  const db = c.env.DB;
+  const claimed = await db.prepare(`INSERT OR IGNORE INTO idempotency (key, status, body, at) VALUES (?, 0, '', ?)`).bind(key, nowIst()).run();
+  if (!claimed.meta.changes) {
+    const seen = await db.prepare('SELECT status, body FROM idempotency WHERE key = ?').bind(key).first<{ status: number; body: string }>();
+    if (seen?.status) return c.body(seen.body, seen.status as 200, { 'Content-Type': 'application/json' });
+    return c.json({ error: 'Still saving this. Please wait a moment.', pending: true }, 409);
+  }
+  try {
+    await next();
+  } finally {
+    if (c.res.status >= 200 && c.res.status < 300) {
+      await db.prepare('UPDATE idempotency SET status = ?, body = ? WHERE key = ?').bind(c.res.status, await c.res.clone().text(), key).run();
+    } else {
+      await db.prepare('DELETE FROM idempotency WHERE key = ?').bind(key).run();
+    }
+  }
 }
 
 // When the counter was offline, the time the change was really made, else now.
