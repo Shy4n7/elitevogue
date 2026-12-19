@@ -39,7 +39,7 @@ export function Home() {
             </div>
             {info && <p className="hero-hours">Open every day, {time12(info.open)} to {time12(info.close)}</p>}
           </div>
-          <img className="hero-logo" src="/logo.png" alt="Elite Vogue Salon logo" width={420} height={420} />
+          <img className="hero-logo" src="/logo.webp" alt="Elite Vogue Salon logo" width={420} height={420} />
         </section>
 
         <section className="menu" id="menu" aria-labelledby="menu-title">

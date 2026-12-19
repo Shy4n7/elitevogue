@@ -56,7 +56,7 @@ function StaffEditor({ s, services, onDone }: { s: Staff; services: Service[]; o
 
   async function uploadPhoto(file: File) {
     try {
-      const r = await api<{ photo_key: string }>(`/staff/${s.id}/photo`, { method: 'POST', raw: file });
+      const r = await api<{ photo_key: string }>(`/staff/${s.id}/photo`, { method: 'POST', raw: await shrink(file) });
       setPhoto(r.photo_key);
       toast('Photo updated.');
     } catch (e) {
@@ -129,4 +129,15 @@ function StaffEditor({ s, services, onDone }: { s: Staff; services: Service[]; o
       <div className="row"><button className="btn btn-primary" onClick={save}>Save stylist</button><button className="btn btn-quiet" onClick={onDone}>Cancel</button></div>
     </section>
   );
+}
+
+// Phone photos are large; resize to a 600 px square-ish JPEG before upload.
+async function shrink(file: File): Promise<Blob> {
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, 600 / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Could not read the photo'))), 'image/jpeg', 0.85));
 }

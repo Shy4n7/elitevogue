@@ -8,7 +8,9 @@
     "db:migrate": "wrangler d1 migrations apply elitevogue --local",
     "db:seed": "node scripts/build-seed.mjs && wrangler d1 execute elitevogue --local --file=./seed.sql",
     "db:reset": "rm -rf .wrangler/state && npm run db:migrate && npm run db:seed",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "db:remote": "wrangler d1 migrations apply elitevogue --remote",
+    "db:seed:remote": "node scripts/build-seed.mjs && wrangler d1 execute elitevogue --remote --file=./seed.sql -y"
   },
   "dependencies": {
     "hono": "^4.6.0"

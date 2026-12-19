@@ -244,9 +244,9 @@ counter.post('/staff/:id/photo', async c => {
   const type = c.req.header('content-type') ?? '';
   if (!/^image\/(jpeg|png|webp)$/.test(type)) throw new HttpError(400, 'Use a JPG, PNG or WebP photo');
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 3 * 1024 * 1024) throw new HttpError(400, 'Photo must be under 3 MB');
+  if (body.byteLength > 900 * 1024) throw new HttpError(400, 'Photo must be under 900 KB');
   const key = `staff/${id}-${Date.now()}.${type.split('/')[1]}`;
-  await c.env.MEDIA.put(key, body, { httpMetadata: { contentType: type } });
+  await run(c.env.DB, 'INSERT INTO media (key, content_type, data, created_at) VALUES (?, ?, ?, ?)', key, type, new Uint8Array(body), nowIst());
   await run(c.env.DB, 'UPDATE staff SET photo_key = ? WHERE id = ?', key, id);
   return c.json({ photo_key: key });
 });

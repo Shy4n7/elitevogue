@@ -34,7 +34,7 @@ function Layout() {
     <div className="shell">
       <nav className="side" aria-label="Main">
         <div className="side-brand">
-          <img src="/logo.png" alt="" width={40} height={40} />
+          <img src={`${import.meta.env.BASE_URL}logo.webp`} alt="" width={40} height={40} />
           <span>Elite Vogue</span>
         </div>
         {NAV.map(([to, label]) => (
@@ -69,7 +69,7 @@ function Layout() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Layout />
     </BrowserRouter>
   </React.StrictMode>,

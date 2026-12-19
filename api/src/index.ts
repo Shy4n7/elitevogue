@@ -22,12 +22,21 @@ app.get('/media/*', async c => {
   if (key.startsWith('demo/')) {
     return c.body(demoAvatar(key), 200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' });
   }
-  const obj = await c.env.MEDIA.get(key);
-  if (!obj) return c.notFound();
-  return c.body(obj.body, 200, { 'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' });
+  const row = await c.env.DB.prepare('SELECT content_type, data FROM media WHERE key = ?').bind(key).first<{ content_type: string; data: number[] | ArrayBuffer }>();
+  if (!row) return c.notFound();
+  const bytes = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data);
+  return c.body(bytes, 200, { 'Content-Type': row.content_type, 'Cache-Control': 'public, max-age=86400' });
 });
 
-app.get('/', c => c.text('Elite Vogue API'));
+// Everything else is one of the two front ends, served from static assets.
+// Real files (scripts, styles, images) are served before the Worker runs; this handles page routes.
+app.get('*', async c => {
+  const url = new URL(c.req.url);
+  if (url.pathname.startsWith('/api/')) return c.json({ error: 'Not found' }, 404);
+  if (!c.env.ASSETS) return c.text('Elite Vogue API');
+  const page = url.pathname === '/counter' || url.pathname.startsWith('/counter/') ? '/counter/' : '/';
+  return c.env.ASSETS.fetch(new Request(new URL(page, url.origin)));
+});
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);

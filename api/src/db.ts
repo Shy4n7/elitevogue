@@ -1,6 +1,6 @@
 export type Env = {
   DB: D1Database;
-  MEDIA: R2Bucket;
+  ASSETS: Fetcher;
   ALLOWED_ORIGINS: string;
   WHATSAPP_MODE: string;
   SITE_URL?: string;

@@ -12,6 +12,8 @@
     "dev:counter": "npm run dev -w apps/counter",
     "dev:site": "npm run dev -w apps/site",
     "build": "npm run build -w apps/counter && npm run build -w apps/site",
-    "test": "npm run test -w api"
+    "test": "npm run test -w api",
+    "build:public": "npm run build && rm -rf api/public && mkdir -p api/public/counter && cp -r apps/site/dist/. api/public/ && cp -r apps/counter/dist/. api/public/counter/",
+    "deploy": "npm run build:public && npm run db:remote -w api && npm run deploy -w api"
   }
 }

@@ -53,9 +53,20 @@ npm test                # end-to-end API checks, with dev:api running
 
 ## Deploy (Cloudflare)
 
-1. `wrangler d1 create elitevogue`, put the id in `api/wrangler.toml`, then `wrangler d1 migrations apply elitevogue --remote`.
-2. `wrangler r2 bucket create elitevogue-media`.
-3. Seed the services only: run `node api/scripts/build-seed.mjs`, remove the demo customers, bills and messages from `api/seed.sql`, then `wrangler d1 execute elitevogue --remote --file=api/seed.sql`.
-4. Set `ALLOWED_ORIGINS` and `SITE_URL` in `api/wrangler.toml` to the real addresses, then `npm run deploy -w api` (`wrangler deploy`).
-5. Build the apps with `VITE_API_BASE` set to the API address and publish `apps/site/dist` to `elitevogue.in` and `apps/counter/dist` to `counter.elitevogue.in` on Cloudflare Pages.
-6. Put `counter.elitevogue.in` and the API's non-public routes (`/api/*` except `/api/public/*` and `/media/*`) behind Cloudflare Access, allowing only the owner's email.
+One Worker named `elitevogue` serves everything: the website at `/`, the counter app at `/counter/`, the API at `/api/` and photos at `/media/`. The D1 database `elitevogue` already exists and its id is in `api/wrangler.toml`. Stylist photos are stored in D1, so R2 is not needed.
+
+First time:
+
+```bash
+npx wrangler login               # opens the browser once
+npm run deploy                   # builds both apps, applies migrations, deploys the Worker
+npm run db:seed:remote -w api    # loads the 113 services and demo data (run once only)
+```
+
+After that, every update is just `npm run deploy`. The live address is https://elitevogue.shyanpaul7.workers.dev (counter at /counter/).
+
+Before real customers use it:
+
+- Put `/counter/*` and the counter API (`/api/*` except `/api/public/*`) behind Cloudflare Access, allowing only the owner's email. Until then the counter is open to anyone with the link, so keep only demo data in it.
+- Load the real services without the demo customers and bills, and point `elitevogue.in` at the Worker.
+- For local development, copy `api/.dev.vars.example` to `api/.dev.vars` so WhatsApp cancel links point at localhost.

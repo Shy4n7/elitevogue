@@ -1,24 +1,25 @@
-name = "elitevogue-api"
+# One Worker serves the API, the booking website (/) and the counter app (/counter/).
+name = "elitevogue"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "elitevogue"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "ce2ead67-f477-4ac9-a895-8e0528eac2cc"
 migrations_dir = "migrations"
 
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "elitevogue-media"
-
 [vars]
-# Comma-separated origins allowed to call the API (counter app and website).
+# Origins allowed to call the API from another address (local development).
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:5174"
 # "mock" keeps WhatsApp messages in the outbox only. Set to "live" once Meta approves templates.
 WHATSAPP_MODE = "mock"
-# Public website address used in WhatsApp links. Empty = the site_url setting.
-SITE_URL = "http://localhost:5174"
+# Public website address used in WhatsApp cancel links.
+SITE_URL = "https://elitevogue.shyanpaul7.workers.dev"
 
 [triggers]
 crons = ["*/15 * * * *"]

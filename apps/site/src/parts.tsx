@@ -7,7 +7,7 @@ export function Header() {
   return (
     <header className="site-header">
       <Link to="/" className="brand" aria-label="Elite Vogue home">
-        <img src="/logo.png" alt="" width={44} height={44} />
+        <img src="/logo.webp" alt="" width={44} height={44} />
         <span>Elite Vogue</span>
       </Link>
       <nav>
