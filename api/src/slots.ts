@@ -3,10 +3,10 @@ import { todayIst, nowIst, addDays, weekday, toMin, fromMin, minutesBetween } fr
 
 export type Slot = { time: string; staff_ids: number[] };
 
+type SpecialDay = { closed: number; open: string | null; close: string | null };
+
 // Opening hours for a date, or null if the salon is closed that day.
-export async function shopHours(db: D1Database, date: string, s?: Record<string, string>) {
-  s ??= await getSettings(db);
-  const special = await one<{ closed: number; open: string | null; close: string | null; note: string | null }>(db, 'SELECT * FROM special_days WHERE date = ?', date);
+function shopHours(special: SpecialDay | null, s: Record<string, string>) {
   if (special?.closed) return null;
   return { open: special?.open ?? s.open, close: special?.close ?? s.close };
 }
@@ -37,12 +37,26 @@ export async function findSlots(
   db: D1Database,
   opts: { date: string; serviceIds: number[]; staffId?: number; ignoreAppointmentId?: number; fromCounter?: boolean },
 ): Promise<{ slots: Slot[]; duration: number; closed?: string }> {
-  const s = await getSettings(db);
-  const { duration } = await serviceTotals(db, opts.serviceIds);
+  const wd = weekday(opts.date);
+  // One parallel round: each query is a cross-region round trip to D1.
+  const [s, { duration }, special, staffIds, staffHours, leaves, busy] = await Promise.all([
+    getSettings(db),
+    serviceTotals(db, opts.serviceIds),
+    one<SpecialDay>(db, 'SELECT closed, open, close FROM special_days WHERE date = ?', opts.date),
+    capableStaff(db, opts.serviceIds, opts.staffId),
+    all<{ staff_id: number; start: string; end: string }>(db, 'SELECT staff_id, start, end FROM staff_hours WHERE weekday = ?', wd),
+    all<{ staff_id: number }>(db, 'SELECT staff_id FROM staff_leaves WHERE date = ?', opts.date),
+    all<{ staff_id: number; start_at: string; end_at: string }>(
+      db,
+      `SELECT staff_id, start_at, end_at FROM appointments
+       WHERE status IN ('booked', 'done') AND substr(start_at, 1, 10) = ? AND id != ?`,
+      opts.date, opts.ignoreAppointmentId ?? 0,
+    ),
+  ]);
   const today = todayIst();
   if (opts.date < today) return { slots: [], duration, closed: 'That date has passed' };
   if (!opts.fromCounter && opts.date > addDays(today, Number(s.booking_window_days))) return { slots: [], duration, closed: `Bookings open ${s.booking_window_days} days ahead` };
-  const hours = await shopHours(db, opts.date, s);
+  const hours = shopHours(special, s);
   if (!hours) return { slots: [], duration, closed: 'The salon is closed on this day' };
 
   const step = Number(s.slot_step_min);
@@ -51,24 +65,15 @@ export async function findSlots(
   const notice = opts.fromCounter ? 0 : Number(s.min_notice_min);
   const earliest = opts.date === today ? toMin(nowIst().slice(11)) + notice : 0;
 
-  const staffIds = await capableStaff(db, opts.serviceIds, opts.staffId);
-  const wd = weekday(opts.date);
+  const onLeave = new Set(leaves.map(l => l.staff_id));
   const byTime = new Map<string, number[]>();
 
   for (const sid of staffIds) {
-    const h = await one<{ start: string; end: string }>(db, 'SELECT start, end FROM staff_hours WHERE staff_id = ? AND weekday = ?', sid, wd);
-    if (!h) continue;
-    const leave = await one(db, 'SELECT 1 AS x FROM staff_leaves WHERE staff_id = ? AND date = ?', sid, opts.date);
-    if (leave) continue;
+    const h = staffHours.find(x => x.staff_id === sid);
+    if (!h || onLeave.has(sid)) continue;
     const startMin = Math.max(toMin(h.start), toMin(hours.open));
     const endMin = Math.min(toMin(h.end), toMin(hours.close));
-    const busy = await all<{ start_at: string; end_at: string }>(
-      db,
-      `SELECT start_at, end_at FROM appointments
-       WHERE staff_id = ? AND status IN ('booked', 'done') AND substr(start_at, 1, 10) = ? AND id != ?`,
-      sid, opts.date, opts.ignoreAppointmentId ?? 0,
-    );
-    const busyMin = busy.map(b => [toMin(b.start_at.slice(11)), toMin(b.end_at.slice(11))]);
+    const busyMin = busy.filter(b => b.staff_id === sid).map(b => [toMin(b.start_at.slice(11)), toMin(b.end_at.slice(11))]);
     for (let t = Math.ceil(startMin / step) * step; t + duration <= endMin; t += step) {
       if (t < earliest) continue;
       const clash = busyMin.some(([bs, be]) => t < be + gap && t + duration + gap > bs);
