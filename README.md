@@ -74,7 +74,7 @@ While it is open and online, the counter saves a full copy of the salon's data o
 
 ## Deploy (Cloudflare)
 
-One Worker named `elitevogue` serves the website at `/`, the API at `/api/` and photos at `/media/`. The D1 database `elitevogue` already exists and its id is in `api/wrangler.toml`. Stylist photos are stored in D1, so R2 is not needed.
+One Worker named `elitevogue` serves the website at `/`, the API at `/api/` and photos at `/media/`. The D1 database `elitevogue-in` (Asia-Pacific, near the salon) already exists and its id is in `api/wrangler.toml`. The first database, `elitevogue` in US East, was copied into it on 20 Dec 2026 and is no longer used; it can be deleted in the Cloudflare dashboard once you are happy. Stylist photos are stored in D1, so R2 is not needed.
 
 First time:
 

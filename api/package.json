@@ -5,12 +5,12 @@
   "scripts": {
     "dev": "mkdir -p public && (test -f .dev.vars || cp .dev.vars.example .dev.vars) && wrangler dev --local --port 8787 --test-scheduled",
     "deploy": "wrangler deploy",
-    "db:migrate": "wrangler d1 migrations apply elitevogue --local",
-    "db:seed": "node scripts/build-seed.mjs && wrangler d1 execute elitevogue --local --file=./seed.sql",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "db:seed": "node scripts/build-seed.mjs && wrangler d1 execute DB --local --file=./seed.sql",
     "db:reset": "rm -rf .wrangler/state && npm run db:migrate && npm run db:seed",
     "test": "node --test test/*.test.mjs",
-    "db:remote": "wrangler d1 migrations apply elitevogue --remote",
-    "db:seed:remote": "node scripts/build-seed.mjs && wrangler d1 execute elitevogue --remote --file=./seed.sql -y"
+    "db:remote": "wrangler d1 migrations apply DB --remote",
+    "db:seed:remote": "node scripts/build-seed.mjs && wrangler d1 execute DB --remote --file=./seed.sql -y"
   },
   "dependencies": {
     "hono": "^4.6.0"
