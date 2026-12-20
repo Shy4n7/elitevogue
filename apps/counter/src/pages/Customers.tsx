@@ -111,6 +111,8 @@ export function CustomerDetail() {
               {!data.messages.length && <li className="muted">No messages yet.</li>}
             </ul>
           </section>
+
+          <MergeCustomer keep={c} onDone={reload} />
         </div>
 
         <form className="card form-grid" onSubmit={saveProfile} onChange={() => setTouched(true)}>
@@ -148,5 +150,61 @@ function ReminderRow({ r, onSave, paused }: { r: Reminder; onSave: (r: Reminder,
       <td>{paused || r.paused ? <span className="muted">Paused</span> : r.next_due < todayIst() ? <span className="muted">Was due {niceDate(r.next_due)}</span> : niceDate(r.next_due)}</td>
       <td><input type="checkbox" checked={!!r.paused} onChange={e => onSave(r, days, e.target.checked)} aria-label={`Pause ${r.name} reminders`} /></td>
     </tr>
+  );
+}
+
+// The same person added twice (a typo, a second number). Their bills and bookings move here and the other record goes.
+function MergeCustomer({ keep, onDone }: { keep: Customer; onDone: () => void }) {
+  const [q, setQ] = useState('');
+  const [other, setOther] = useState<Customer | null>(null);
+  const [error, setError] = useState('');
+  const everyone = useLoad<Customer[]>(q.trim() ? '/customers?all=1' : null).data ?? [];
+  const matches = matchCustomers(everyone.filter(x => x.id !== keep.id), q).slice(0, 6);
+  const keys = useListKeys(matches, setOther);
+
+  async function merge() {
+    if (!other) return;
+    setError('');
+    try {
+      await api(`/customers/${keep.id}/merge`, { method: 'POST', body: { from_id: other.id } });
+      toast(`${other.name} (${other.phone}) is now part of ${keep.name}.`);
+      setOther(null);
+      setQ('');
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Same person added twice?</h2>
+      {other ? (
+        <div className="confirm">
+          <p>
+            Move every bill, booking and message of <strong>{other.name}</strong> ({other.phone}{other.visits ? `, ${other.visits} bills` : ''}) into <strong>{keep.name}</strong> ({keep.phone}), then remove {other.name}?
+            {' '}{keep.name} keeps the number {keep.phone}. This cannot be undone from the counter.
+          </p>
+          <ErrorText>{error}</ErrorText>
+          <div className="row"><button className="btn btn-danger" onClick={merge}>Merge into {keep.name}</button><button className="btn btn-quiet" onClick={() => setOther(null)}>Cancel</button></div>
+        </div>
+      ) : (
+        <>
+          <input className="search" value={q} onChange={e => setQ(e.target.value)} onKeyDown={keys.onKeyDown} placeholder="Find the other record by name or phone" aria-label="Find the duplicate customer" />
+          {q.trim() && (
+            <ul className="results">
+              {matches.map((x, i) => (
+                <li key={x.id}>
+                  <button className={i === keys.active ? 'on' : ''} onMouseEnter={() => keys.setActive(i)} onClick={() => setOther(x)}>
+                    <strong>{x.name}</strong><span>{x.phone}</span><span className="muted">{x.visits ? `${x.visits} visit${x.visits === 1 ? '' : 's'}` : 'New'}</span>
+                  </button>
+                </li>
+              ))}
+              {!matches.length && <li className="muted small">No other customer matches.</li>}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
   );
 }

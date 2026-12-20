@@ -154,3 +154,44 @@ test('static files cannot escape the app folder', async () => {
     counter.server.close();
   }
 });
+
+test('a daily copy of every table is saved on this PC, page by page, and old copies are trimmed', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-'));
+  const api = fakeApi();
+  const bills = Array.from({ length: 4500 }, (_, i) => ({ _rowid: i + 1, id: i + 1 }));
+  api.state.reply = req => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/api/backup') return [200, { tables: ['bills', 'settings'] }];
+    if (u.pathname === '/api/backup/bills') { const after = Number(u.searchParams.get('after')); return [200, bills.filter(b => b._rowid > after).slice(0, 2000)]; }
+    if (u.pathname === '/api/backup/settings') return [200, [{ _rowid: 1, key: 'shop', value: 'x' }]];
+    return [404, {}];
+  };
+  const apiUrl = await listen(api.server);
+  const backupDir = path.join(dataDir, 'backups');
+  fs.mkdirSync(backupDir);
+  for (let d = 1; d <= 31; d++) fs.writeFileSync(path.join(backupDir, `2026-11-${String(d).padStart(2, '0')}.json`), '{}');
+  const counter = createCounter({ api: apiUrl, key: 'k1', distDir: dataDir, dataDir, now: () => new Date('2026-12-20T06:00:00Z'), timeoutMs: 2000 });
+  const base = await listen(counter.server);
+  try {
+    assert.equal(await counter.backup(), true);
+    const saved = JSON.parse(fs.readFileSync(path.join(backupDir, '2026-12-20.json'), 'utf8'));
+    assert.equal(saved.tables.bills.length, 4500, 'all three pages');
+    assert.equal(saved.tables.settings.length, 1);
+    const files = fs.readdirSync(backupDir);
+    assert.equal(files.length, 30);
+    assert.ok(!files.includes('2026-11-01.json') && !files.includes('2026-11-02.json'));
+    assert.equal((await (await fetch(`${base}/local/status`)).json()).last_backup, '2026-12-20');
+
+    const seen = api.state.seen.length;
+    assert.equal(await counter.backup(), true);
+    assert.equal(api.state.seen.length, seen, 'once a day');
+
+    api.state.down = true;
+    fs.rmSync(path.join(backupDir, '2026-12-20.json'));
+    assert.equal(await counter.backup(), false, 'offline: no half copy');
+    assert.ok(!fs.readdirSync(backupDir).some(f => f.startsWith('2026-12-20')));
+  } finally {
+    counter.server.close();
+    api.server.close();
+  }
+});

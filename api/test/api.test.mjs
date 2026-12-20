@@ -252,3 +252,78 @@ test('today and staff screens keep their shape after batching', async () => {
   assert.ok(staff.length && staff.every(s => Array.isArray(s.service_ids) && Array.isArray(s.hours) && Array.isArray(s.leaves)));
   assert.ok(staff[0].hours.every(h => 'weekday' in h && !('staff_id' in h)));
 });
+
+test('bills saved at the same moment get their own numbers, and the save is complete', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Busy Counter' })).data;
+  const saves = await Promise.all([1, 2, 3, 4, 5].map(() => call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'cash', items: [{ kind: 'service', service_id: 1, staff_id: 1 }, { kind: 'product', product_id: 1, qty: 1 }] })));
+  assert.ok(saves.every(r => r.status === 200), JSON.stringify(saves.map(r => r.data.error)));
+  assert.equal(new Set(saves.map(r => r.data.bill_no)).size, 5);
+  for (const r of saves) {
+    assert.equal(r.data.items.length, 2);
+    assert.ok(r.data.message?.body.includes(r.data.bill_no));
+    assert.ok(r.data.message_id);
+  }
+});
+
+test('day close splits the day by cash, UPI and card and lists bills worth a look', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Day Closer' })).data;
+  const before = (await call('GET', '/api/day-close')).data;
+  const svc = [{ kind: 'service', service_id: 1, staff_id: 1 }];
+  await call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'cash', items: svc });
+  await call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'upi', items: svc, discount: 50 });
+  const voided = (await call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'card', items: svc })).data;
+  await call('POST', `/api/bills/${voided.id}/void`, { reason: 'test' });
+  const after = (await call('GET', '/api/day-close')).data;
+  assert.equal(after.modes.cash.total - before.modes.cash.total, 300);
+  assert.equal(after.modes.upi.total - before.modes.upi.total, 250);
+  assert.equal(after.modes.card.total - before.modes.card.total, 0);
+  assert.equal(after.voids.bills - before.voids.bills, 1);
+  assert.equal(after.discounts.total - before.discounts.total, 50);
+  assert.ok(after.marked.some(b => b.id === voided.id && b.flags.includes('void')));
+  assert.equal((await call('GET', '/api/day-close?date=nope')).status, 400);
+});
+
+test('birthday wishes go once a year to customers who agreed to WhatsApp', async () => {
+  const md = istDate(0).slice(5);
+  const yes = (await call('POST', '/api/customers', { phone: phone(), name: 'Birthday Person', birthday: `1990-${md}`, whatsapp_opt_in: true })).data;
+  const no = (await call('POST', '/api/customers', { phone: phone(), name: 'Quiet Person', birthday: `1991-${md}`, whatsapp_opt_in: false })).data;
+  const wishes = async id => (await call('GET', `/api/customers/${id}`)).data.messages.filter(m => m.template === 'birthday');
+  await fetch(`${BASE}/__scheduled`);
+  await fetch(`${BASE}/__scheduled`);
+  const sent = await wishes(yes.id);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /^Happy birthday, Birthday!/);
+  assert.equal((await wishes(no.id)).length, 0);
+});
+
+test('merging a duplicate customer moves their bills and reminder settings, then removes the duplicate', async () => {
+  const keep = (await call('POST', '/api/customers', { phone: phone(), name: 'Meena', notes: 'Likes short hair' })).data;
+  const dup = (await call('POST', '/api/customers', { phone: phone(), name: 'Meena K', birthday: '1995-05-05', notes: 'Allergic to henna' })).data;
+  const svc = [{ kind: 'service', service_id: 1, staff_id: 1 }];
+  await call('POST', '/api/bills', { customer_id: keep.id, payment_mode: 'cash', items: svc });
+  await call('POST', '/api/bills', { customer_id: dup.id, payment_mode: 'cash', items: svc });
+  await call('PUT', `/api/customers/${dup.id}/reminders/1`, { remind_after_days: 40, paused: false });
+
+  assert.equal((await call('POST', `/api/customers/${keep.id}/merge`, { from_id: keep.id })).status, 400);
+  const merged = await call('POST', `/api/customers/${keep.id}/merge`, { from_id: dup.id });
+  assert.equal(merged.status, 200);
+  assert.equal(merged.data.phone, keep.phone);
+  assert.equal(merged.data.birthday, '1995-05-05', 'blank filled from the duplicate');
+  assert.equal(merged.data.notes, 'Likes short hair\nAllergic to henna');
+  const detail = (await call('GET', `/api/customers/${keep.id}`)).data;
+  assert.equal(detail.bills.length, 2);
+  assert.equal(detail.reminders.find(r => r.service_id === 1).custom_days, 40);
+  assert.equal((await call('GET', `/api/customers/${dup.id}`)).status, 404);
+});
+
+test('backup lists the tables and hands them over a page at a time', async () => {
+  const { tables } = (await call('GET', '/api/backup')).data;
+  assert.ok(tables.includes('bills') && tables.includes('customers') && !tables.includes('idempotency'));
+  const page = (await call('GET', '/api/backup/services?after=0&limit=10')).data;
+  assert.equal(page.length, 10);
+  const next = (await call('GET', `/api/backup/services?after=${page.at(-1)._rowid}&limit=10`)).data;
+  assert.ok(next[0]._rowid > page.at(-1)._rowid);
+  assert.equal((await call('GET', '/api/backup/sqlite_master')).status, 404);
+  assert.equal((await call('GET', '/api/backup/idempotency')).status, 404);
+  assert.equal((await call('GET', '/api/backup', undefined, {})).status, 401);
+});

@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 const IST_OFFSET_MS = 330 * 60000;
 const RETRY_MS = 10000;
+const BACKUP_PAGE = 2000;
+const KEEP_BACKUPS = 30;
+const BACKUP_RETRY_MS = 60 * 60 * 1000;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 
 // Changes the counter makes during the day. Settings, services, staff and products need the internet.
@@ -55,6 +58,9 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
   let online = true;
   let lastOnline = null;
   let flushing = null;
+  const backupDir = path.join(dataDir, 'backups');
+  let backingUp = null;
+  let lastBackupTry = 0;
 
   async function upstream(method, pathAndQuery, { body, contentType, id, queuedAt } = {}) {
     try {
@@ -138,6 +144,37 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
     return json(res, 202, { queued: true });
   }
 
+  const backups = () => (fs.existsSync(backupDir) ? fs.readdirSync(backupDir).filter(f => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort() : []);
+  const getJson = async p => { const r = await upstream('GET', p); return r?.status === 200 ? JSON.parse(r.data.toString()) : null; };
+
+  // A full copy of the salon's data on this PC, once a day, the last 30 days kept. Written whole or not at all.
+  function backup() {
+    backingUp ??= (async () => {
+      lastBackupTry = now().getTime();
+      const file = path.join(backupDir, `${istLocal(now()).slice(0, 10)}.json`);
+      if (fs.existsSync(file)) return true;
+      const list = await getJson('/api/backup');
+      if (!list) return false;
+      const tables = {};
+      for (const t of list.tables) {
+        tables[t] = [];
+        for (let after = 0; ;) {
+          const page = await getJson(`/api/backup/${encodeURIComponent(t)}?after=${after}&limit=${BACKUP_PAGE}`);
+          if (!page) return false;
+          tables[t].push(...page);
+          if (page.length < BACKUP_PAGE) break;
+          after = page[page.length - 1]._rowid;
+        }
+      }
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.writeFileSync(`${file}.part`, JSON.stringify({ made_at: now().toISOString(), tables }));
+      fs.renameSync(`${file}.part`, file);
+      for (const old of backups().slice(0, -KEEP_BACKUPS)) fs.rmSync(path.join(backupDir, old));
+      return true;
+    })().finally(() => { backingUp = null; });
+    return backingUp;
+  }
+
   function handleStatic(res, url) {
     const root = path.resolve(distDir);
     const file = path.resolve(root, `.${decodeURIComponent(url.pathname)}`);
@@ -151,7 +188,7 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
-      if (url.pathname === '/local/status') return json(res, 200, { online, last_online: lastOnline, waiting: queue.map(({ id, label, queuedAt }) => ({ id, label, queued_at: queuedAt })), failed });
+      if (url.pathname === '/local/status') return json(res, 200, { online, last_online: lastOnline, last_backup: backups().at(-1)?.slice(0, 10) ?? null, waiting: queue.map(({ id, label, queuedAt }) => ({ id, label, queued_at: queuedAt })), failed });
       if (req.method === 'DELETE' && url.pathname.startsWith('/local/failed/')) {
         failed = failed.filter(f => f.id !== url.pathname.slice('/local/failed/'.length));
         writeJson(files.failed, failed);
@@ -168,10 +205,11 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
   const timer = setInterval(() => {
     if (queue.length) flush();
     else if (!online) upstream('GET', '/api/public/info');
+    else if (now().getTime() - lastBackupTry > BACKUP_RETRY_MS) backup();
   }, RETRY_MS);
   server.on('close', () => clearInterval(timer));
 
-  return { server, flush };
+  return { server, flush, backup };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

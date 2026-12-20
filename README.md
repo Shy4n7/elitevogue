@@ -68,6 +68,10 @@ copy apps\counter\local\config.example.json apps\counter\local\config.json   # t
 
 Then double-click `apps/counter/local/Elite Vogue Counter.bat` (pin a shortcut to the desktop) and keep its window open. To change the key: `npx wrangler secret put COUNTER_KEY` in `api`, and paste the same value into `config.json`.
 
+To have it open by itself when the PC starts, double-click `apps/counter/local/Start with Windows.bat` once. To stop that, delete "Elite Vogue Counter" from the Startup folder (Win+R, `shell:startup`).
+
+While it is open and online, the counter saves a full copy of the salon's data once a day in `apps/counter/local/data/backups/` (one file per day, the last 30 kept). The Day close screen shows the date of the latest copy.
+
 ## Deploy (Cloudflare)
 
 One Worker named `elitevogue` serves the website at `/`, the API at `/api/` and photos at `/media/`. The D1 database `elitevogue` already exists and its id is in `api/wrangler.toml`. Stylist photos are stored in D1, so R2 is not needed.

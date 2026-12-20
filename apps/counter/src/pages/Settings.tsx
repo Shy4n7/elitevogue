@@ -6,7 +6,7 @@ const GROUPS: [string, [string, string, string?][]][] = [
   ['Shop', [['shop_name', 'Full name'], ['shop_short', 'Short name in messages'], ['address', 'Address'], ['phone', 'Phone'], ['whatsapp', 'WhatsApp number'], ['maps_url', 'Google Maps link'], ['site_url', 'Website address']]],
   ['Opening hours', [['open', 'Opens', 'time'], ['close', 'Closes', 'time']]],
   ['Online booking', [['slot_step_min', 'Time slots every (minutes)', 'number'], ['gap_min', 'Gap between bookings (minutes)', 'number'], ['min_notice_min', 'Earliest booking from now (minutes)', 'number'], ['booking_window_days', 'Days ahead customers can book', 'number'], ['cancel_before_min', 'Customers can cancel up to (minutes before)', 'number']]],
-  ['Reminders', [['default_remind_days', 'Default reminder after (days)', 'number'], ['service_due_time', 'Service reminders go at', 'time'], ['appointment_reminder_time', 'Appointment reminder, evening before at', 'time'], ['quiet_start', 'No messages before', 'time'], ['quiet_end', 'No messages after', 'time']]],
+  ['Reminders', [['default_remind_days', 'Default reminder after (days)', 'number'], ['service_due_time', 'Service and birthday messages go at', 'time'], ['birthday_offer', 'Offer in the birthday message (leave empty for wishes only)'], ['appointment_reminder_time', 'Appointment reminder, evening before at', 'time'], ['quiet_start', 'No messages before', 'time'], ['quiet_end', 'No messages after', 'time']]],
   ['Bill', [['bill_prefix', 'Bill number prefix'], ['bill_thanks', 'Thank-you line on the WhatsApp bill']]],
 ];
 

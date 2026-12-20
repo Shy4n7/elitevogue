@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { HttpError, type Env } from './db';
 import { pub } from './public';
 import { counter } from './counter';
-import { dispatchDue } from './messages';
+import { dispatchDue, queueBirthdays } from './messages';
 import { demoAvatar } from './avatar';
 import { requireCounterKey, idempotent } from './access';
 
@@ -49,6 +49,6 @@ export default {
   fetch: app.fetch,
   // Every 15 minutes: send reminders and other messages that are due.
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(dispatchDue(env));
+    ctx.waitUntil(queueBirthdays(env).then(() => dispatchDue(env)));
   },
 };

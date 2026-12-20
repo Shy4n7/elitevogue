@@ -11,6 +11,7 @@ import { Services } from './pages/Services';
 import { StaffPage } from './pages/Staff';
 import { Stock } from './pages/Stock';
 import { Reports } from './pages/Reports';
+import { DayClose } from './pages/DayClose';
 import { Messages } from './pages/Messages';
 import { Settings } from './pages/Settings';
 import './styles.css';
@@ -24,6 +25,7 @@ const NAV = [
   ['/services', 'Services'],
   ['/staff', 'Staff'],
   ['/stock', 'Stock'],
+  ['/day-close', 'Day close'],
   ['/reports', 'Reports'],
   ['/messages', 'WhatsApp'],
   ['/settings', 'Settings'],
@@ -58,6 +60,7 @@ function Layout() {
           <Route path="/services" element={<Services />} />
           <Route path="/staff" element={<StaffPage />} />
           <Route path="/stock" element={<Stock />} />
+          <Route path="/day-close" element={<DayClose />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/messages" element={<Messages />} />
           <Route path="/settings" element={<Settings />} />

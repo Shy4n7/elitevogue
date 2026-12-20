@@ -5,8 +5,9 @@ import { all, one, run, getSettings, audit, cleanPhone, token, HttpError, type E
 import { findSlots, pickStaffForSlot, serviceTotals } from './slots';
 import { queueMessage, cancelMessages, dispatchDue } from './messages';
 import { queueBookingMessages } from './public';
-import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty, weekday } from './time';
+import { nowIst, todayIst, addDays, addMinutes, isDate, isTime } from './time';
 import { madeAt } from './access';
+import { MODES, billFlags, billWithItems, checkStock, createBill, nextVisit, priceItems, sendBillMessage, serviceDuePlan, totals } from './billing';
 
 export const counter = new Hono<{ Bindings: Env }>();
 
@@ -138,6 +139,32 @@ counter.put('/customers/:id', async c => {
   return c.json(await one(db, 'SELECT * FROM customers WHERE id = ?', id));
 });
 
+// Same person added twice: everything of "from" moves to this customer, and "from" is removed.
+// This customer keeps its own phone and details; blanks are filled from the other record. A copy of it goes to the audit log.
+counter.post('/customers/:id/merge', async c => {
+  const db = c.env.DB;
+  const id = Number(c.req.param('id'));
+  const fromId = Number((await c.req.json<any>().catch(() => ({}))).from_id);
+  if (!fromId || fromId === id) throw new HttpError(400, 'Pick the other record of this customer');
+  const [keep, drop] = await Promise.all([one<any>(db, 'SELECT * FROM customers WHERE id = ?', id), one<any>(db, 'SELECT * FROM customers WHERE id = ?', fromId)]);
+  if (!keep || !drop) throw new HttpError(404, 'Customer not found');
+  const now = madeAt(c);
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO customer_service_reminders (customer_id, service_id, remind_after_days, paused)
+      SELECT ?, service_id, remind_after_days, paused FROM customer_service_reminders WHERE customer_id = ?`).bind(id, fromId),
+    db.prepare('DELETE FROM customer_service_reminders WHERE customer_id = ?').bind(fromId),
+    db.prepare('UPDATE appointments SET customer_id = ? WHERE customer_id = ?').bind(id, fromId),
+    db.prepare('UPDATE bills SET customer_id = ? WHERE customer_id = ?').bind(id, fromId),
+    db.prepare('UPDATE messages SET customer_id = ? WHERE customer_id = ?').bind(id, fromId),
+    db.prepare(`UPDATE customers SET gender = COALESCE(gender, ?), birthday = COALESCE(birthday, ?), preferred_staff_id = COALESCE(preferred_staff_id, ?),
+      notes = CASE WHEN ? IS NULL OR ? = '' THEN notes WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || ? END WHERE id = ?`)
+      .bind(drop.gender, drop.birthday, drop.preferred_staff_id, drop.notes, drop.notes, drop.notes, drop.notes, id),
+    db.prepare('DELETE FROM customers WHERE id = ?').bind(fromId),
+    db.prepare('INSERT INTO audit_log (at, action, entity, entity_id, detail) VALUES (?, ?, ?, ?, ?)').bind(now, 'customer.merge', 'customer', id, JSON.stringify({ merged: drop })),
+  ]);
+  return c.json(await one(db, 'SELECT * FROM customers WHERE id = ?', id));
+});
+
 counter.put('/customers/:id/reminders/:serviceId', async c => {
   const db = c.env.DB;
   const customerId = Number(c.req.param('id'));
@@ -156,16 +183,16 @@ counter.put('/customers/:id/reminders/:serviceId', async c => {
 });
 
 async function scheduleServiceDue(db: D1Database, customerId: number, serviceId: number, visitAt: string, on?: string) {
-  const cust = await one<any>(db, 'SELECT reminders_paused FROM customers WHERE id = ?', customerId);
-  if (!cust || cust.reminders_paused) return;
-  const sv = await one<any>(db, 'SELECT name, remind_after_days FROM services WHERE id = ?', serviceId);
-  const o = await one<any>(db, 'SELECT remind_after_days, paused FROM customer_service_reminders WHERE customer_id = ? AND service_id = ?', customerId, serviceId);
-  if (!sv || o?.paused) return;
-  const days = on ? Math.round((Date.parse(on) - Date.parse(visitAt.slice(0, 10))) / 86400000) : o?.remind_after_days ?? sv.remind_after_days;
-  const s = await getSettings(db);
-  const when = `${on ?? addDays(visitAt.slice(0, 10), days)}T${s.service_due_time}`;
-  if (when <= nowIst()) return;
-  await queueMessage(db, { customerId, template: 'service_due', vars: { days, service: sv.name }, scheduledFor: when, refType: 'service', refId: serviceId });
+  const [cust, sv, o, settings] = await db.batch<any>([
+    db.prepare('SELECT reminders_paused FROM customers WHERE id = ?').bind(customerId),
+    db.prepare('SELECT name, remind_after_days FROM services WHERE id = ?').bind(serviceId),
+    db.prepare('SELECT remind_after_days, paused FROM customer_service_reminders WHERE customer_id = ? AND service_id = ?').bind(customerId, serviceId),
+    db.prepare('SELECT key, value FROM settings'),
+  ]);
+  if (!cust.results[0] || !sv.results[0]) return;
+  const s = Object.fromEntries(settings.results.map((r: any) => [r.key, r.value]));
+  const plan = serviceDuePlan(s, cust.results[0], sv.results[0], o.results[0], visitAt, on);
+  if (plan) await queueMessage(db, { customerId, template: 'service_due', vars: plan.vars, scheduledFor: plan.when, refType: 'service', refId: serviceId });
 }
 
 // ---------- Services ----------
@@ -402,60 +429,6 @@ counter.put('/appointments/:id', async c => {
 });
 
 // ---------- Bills ----------
-type BillItemIn = { kind: 'service' | 'product'; service_id?: number; product_id?: number; staff_id?: number; qty?: number; price?: number };
-
-async function priceItems(db: D1Database, items: BillItemIn[]) {
-  if (!items?.length) throw new HttpError(400, 'Add at least one service or product');
-  const out = [];
-  for (const it of items) {
-    const qty = Number(it.qty ?? 1);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 1000) throw new HttpError(400, 'Check the quantities');
-    if (it.price === null || (typeof it.price === 'string' && (it.price as string).trim() === '')) throw new HttpError(400, 'Enter a price for every line');
-    if (it.staff_id && !(await one(db, 'SELECT id FROM staff WHERE id = ?', Number(it.staff_id)))) throw new HttpError(400, 'Pick a stylist from the list');
-    if (it.kind === 'service') {
-      const sv = await one<any>(db, 'SELECT id, name, price FROM services WHERE id = ?', Number(it.service_id));
-      if (!sv) throw new HttpError(400, 'Unknown service');
-      const price = it.price === undefined ? sv.price : Number(it.price);
-      out.push({ kind: 'service', service_id: sv.id, product_id: null, name: sv.name, staff_id: it.staff_id ? Number(it.staff_id) : null, qty, price, list_price: sv.price });
-    } else {
-      const p = await one<any>(db, 'SELECT id, name, price FROM products WHERE id = ?', Number(it.product_id));
-      if (!p) throw new HttpError(400, 'Unknown product');
-      const price = it.price === undefined ? p.price : Number(it.price);
-      out.push({ kind: 'product', service_id: null, product_id: p.id, name: p.name, staff_id: null, qty, price, list_price: p.price });
-    }
-  }
-  for (const it of out) if (!Number.isFinite(it.price) || it.price < 0) throw new HttpError(400, 'Check the prices');
-  return out;
-}
-
-function totals(items: { qty: number; price: number }[], discount: unknown) {
-  const subtotal = items.reduce((n, it) => n + it.qty * it.price, 0);
-  const d = discount === '' || discount === null || discount === undefined ? 0 : Number(discount);
-  if (!Number.isFinite(d) || d < 0) throw new HttpError(400, 'Check the discount');
-  if (d > subtotal) throw new HttpError(400, 'The discount is more than the bill');
-  return { subtotal, discount: Math.round(d), total: subtotal - Math.round(d) };
-}
-
-// Products sold must be on the shelf. On an edit, what the bill already took counts as available.
-async function checkStock(db: D1Database, items: { kind: string; product_id: number | null; name: string; qty: number }[], alreadyTaken: { product_id: number; qty: number }[] = []) {
-  for (const it of items.filter(x => x.kind === 'product')) {
-    const p = await one<{ stock_qty: number }>(db, 'SELECT stock_qty FROM products WHERE id = ?', it.product_id);
-    const held = alreadyTaken.filter(x => x.product_id === it.product_id).reduce((n, x) => n + x.qty, 0);
-    const wanted = items.filter(x => x.product_id === it.product_id).reduce((n, x) => n + x.qty, 0);
-    if (p && wanted > p.stock_qty + held) throw new HttpError(400, `Only ${p.stock_qty + held} of ${it.name} in stock`);
-  }
-}
-
-function nextVisit(raw: unknown, billAt: string): string | null {
-  if (raw === undefined || raw === null || raw === '') return null;
-  const day = billAt.slice(0, 10);
-  if (!isDate(raw) || raw <= day || raw > addDays(day, 366)) throw new HttpError(400, 'Pick a next session date after the bill date, within a year');
-  return raw;
-}
-
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const niceDay = (date: string) => `${DAYS[weekday(date)]}, ${pretty(date)}`;
-
 // With an agreed next session there is one reminder, on that day. Without one, each service reminds on its own interval.
 async function planReminders(db: D1Database, customerId: number, serviceIds: number[], visitAt: string, next: string | null) {
   for (const sid of serviceIds) await cancelMessages(db, { refType: 'service', refId: sid, customerId, template: 'service_due' });
@@ -464,87 +437,14 @@ async function planReminders(db: D1Database, customerId: number, serviceIds: num
   else for (const sid of ids) await scheduleServiceDue(db, customerId, sid, visitAt);
 }
 
-async function nextBillNo(db: D1Database) {
-  const s = await getSettings(db);
-  const n = Number(s.bill_seq) + 1;
-  await run(db, `UPDATE settings SET value = ? WHERE key = 'bill_seq'`, String(n));
-  return `${s.bill_prefix}-${String(n).padStart(4, '0')}`;
-}
-
-const MODES = ['cash', 'upi', 'card'];
-
 counter.post('/bills', async c => {
   const b = await c.req.json<any>();
-  const db = c.env.DB;
-  if (!MODES.includes(b.payment_mode)) throw new HttpError(400, 'Pick cash, UPI or card');
   const now = madeAt(c);
+  if (!MODES.includes(b.payment_mode)) throw new HttpError(400, 'Pick cash, UPI or card');
   const customer = await customerFor(c.env, b, now);
   if (!customer) throw new HttpError(400, 'Pick a customer');
-  const items = await priceItems(db, b.items);
-  const t = totals(items, b.discount);
-  const next = nextVisit(b.next_visit, now);
-  await checkStock(db, items);
-  if (b.appointment_id) {
-    const billed = await one<{ bill_no: string }>(db, `SELECT bill_no FROM bills WHERE appointment_id = ? AND status = 'active'`, Number(b.appointment_id));
-    if (billed) throw new HttpError(409, `This booking is already billed as ${billed.bill_no}`);
-  }
-  const billNo = await nextBillNo(db);
-  // Price changes at the counter are allowed; they are recorded so bill history can highlight them.
-  const priceChanges = items.filter(it => it.price !== it.list_price).map(it => ({ item: it.name, list: it.list_price, charged: it.price }));
-  const log = priceChanges.length ? [{ at: now, what: 'price changed at billing', changes: priceChanges }] : [];
-  const res = await run(db, `INSERT INTO bills (bill_no, customer_id, appointment_id, subtotal, discount, tax, total, payment_mode, status, created_at, edit_log, next_visit) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)`,
-    billNo, customer.id, b.appointment_id ?? null, t.subtotal, t.discount, t.total, b.payment_mode, now, log.length ? JSON.stringify(log) : null, next);
-  const billId = res.meta.last_row_id as number;
-  for (const it of items) {
-    await run(db, 'INSERT INTO bill_items (bill_id, kind, service_id, product_id, name, staff_id, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      billId, it.kind, it.service_id, it.product_id, it.name, it.staff_id, it.qty, it.price);
-    if (it.kind === 'product') {
-      await run(db, 'UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?', it.qty, it.product_id);
-      await run(db, `INSERT INTO stock_moves (product_id, qty, reason, bill_id, at) VALUES (?, ?, 'sale', ?, ?)`, it.product_id, -it.qty, billId, now);
-    }
-  }
-  if (b.appointment_id) await run(db, `UPDATE appointments SET status = 'done' WHERE id = ?`, Number(b.appointment_id));
-  // A new visit replaces any pending "time for your next visit" reminder for the same services.
-  await planReminders(db, customer.id, items.filter(x => x.kind === 'service').map(x => x.service_id!), now, next);
-  const msgId = await sendBillMessage(c.env, billId);
-  return c.json({ ...(await billWithItems(db, billId)), message_id: msgId });
+  return c.json(await createBill(c.env, { ...b, customer }, now));
 });
-
-async function sendBillMessage(env: Env, billId: number) {
-  const db = env.DB;
-  const s = await getSettings(db);
-  const bill = await billWithItems(db, billId);
-  const lines = bill.items.map((it: any) => `${it.name}${it.qty > 1 ? ` x${it.qty}` : ''} - Rs ${it.qty * it.price}`);
-  const vars = {
-    bill_no: bill.bill_no, date: pretty(bill.created_at), lines: lines.join('\n'), lines_flat: lines.join(' | '),
-    discount_line: bill.discount ? `Discount: Rs ${bill.discount}\n` : '', total: bill.total,
-    mode: bill.payment_mode.toUpperCase(), thanks: s.bill_thanks,
-    next_line: bill.next_visit ? `Next session: ${niceDay(bill.next_visit)}\n` : '',
-  };
-  const id = await queueMessage(db, { customerId: bill.customer_id, template: 'bill', vars, refType: 'bill', refId: billId });
-  if (id) await dispatchDue(env, [id]);
-  return id;
-}
-
-async function billWithItems(db: D1Database, id: number) {
-  const bill = await one<any>(db, `SELECT b.*, cu.name AS customer, cu.phone FROM bills b JOIN customers cu ON cu.id = b.customer_id WHERE b.id = ?`, id);
-  if (!bill) throw new HttpError(404, 'Bill not found');
-  bill.items = await all(db, 'SELECT bi.*, st.name AS stylist FROM bill_items bi LEFT JOIN staff st ON st.id = bi.staff_id WHERE bill_id = ?', id);
-  bill.edit_log = bill.edit_log ? JSON.parse(bill.edit_log) : [];
-  bill.flags = billFlags(bill);
-  bill.message = await one(db, `SELECT id, body, status, sent_at FROM messages WHERE ref_type = 'bill' AND ref_id = ? ORDER BY id DESC LIMIT 1`, id);
-  return bill;
-}
-
-function billFlags(b: any) {
-  const log = typeof b.edit_log === 'string' ? JSON.parse(b.edit_log || '[]') : b.edit_log ?? [];
-  const flags: string[] = [];
-  if (b.discount > 0) flags.push('discount');
-  if (log.some((l: any) => l.what === 'price changed at billing')) flags.push('price changed');
-  if (b.edited_at) flags.push('edited');
-  if (b.status === 'void') flags.push('void');
-  return flags;
-}
 
 counter.get('/bills', async c => {
   const from = c.req.query('from') ?? addDays(todayIst(), -30);
@@ -566,11 +466,11 @@ counter.put('/bills/:id', async c => {
   const db = c.env.DB;
   const old = await billWithItems(db, id);
   if (old.status !== 'active') throw new HttpError(409, 'This bill is void');
-  const items = await priceItems(db, b.items);
+  const { items, products } = await priceItems(db, b.items);
   const mode = b.payment_mode ?? old.payment_mode;
   if (!MODES.includes(mode)) throw new HttpError(400, 'Pick cash, UPI or card');
   const t = totals(items, b.discount ?? old.discount);
-  await checkStock(db, items, old.items.filter((x: any) => x.kind === 'product'));
+  checkStock(items, products, old.items.filter((x: any) => x.kind === 'product'));
   const now = madeAt(c);
   const next = b.next_visit === undefined ? old.next_visit : nextVisit(b.next_visit, old.created_at);
   for (const it of old.items) if (it.kind === 'product') await stockMove(db, it.product_id, it.qty, id, now);
@@ -630,6 +530,44 @@ counter.post('/bills/:id/void', async c => {
 
 counter.post('/bills/:id/resend', async c => c.json({ message_id: await sendBillMessage(c.env, Number(c.req.param('id'))) }));
 
+// ---------- Day close: what the drawer and the UPI and card machines should show ----------
+counter.get('/day-close', async c => {
+  const db = c.env.DB;
+  const date = c.req.query('date') ?? todayIst();
+  if (!isDate(date)) throw new HttpError(400, 'Pick a date');
+  const onDay = 'substr(created_at, 1, 10) = ?';
+  const [byMode, voids, bills] = await db.batch<any>([
+    db.prepare(`SELECT payment_mode AS mode, COUNT(*) AS bills, SUM(total) AS total FROM bills WHERE status = 'active' AND ${onDay} GROUP BY payment_mode`).bind(date),
+    db.prepare(`SELECT COUNT(*) AS bills, COALESCE(SUM(total), 0) AS total FROM bills WHERE status = 'void' AND ${onDay}`).bind(date),
+    db.prepare(`SELECT b.id, b.bill_no, b.created_at, b.total, b.discount, b.payment_mode, b.status, b.edited_at, b.edit_log, cu.name AS customer
+      FROM bills b JOIN customers cu ON cu.id = b.customer_id WHERE substr(b.created_at, 1, 10) = ? ORDER BY b.created_at`).bind(date),
+  ]);
+  const modes = Object.fromEntries(['cash', 'upi', 'card'].map(m => [m, byMode.results.find((r: any) => r.mode === m) ?? { mode: m, bills: 0, total: 0 }]));
+  const active = bills.results.filter((b: any) => b.status === 'active');
+  const marked = bills.results.map((b: any) => ({ ...b, edit_log: undefined, flags: billFlags(b) })).filter((b: any) => b.flags.length);
+  return c.json({
+    date, modes, total: active.reduce((n: number, b: any) => n + b.total, 0), bills: active.length,
+    discounts: { bills: active.filter((b: any) => b.discount > 0).length, total: active.reduce((n: number, b: any) => n + b.discount, 0) },
+    voids: voids.results[0], marked,
+  });
+});
+
+// ---------- Backup: the salon PC copies every table, a page at a time, once a day ----------
+const SKIP_IN_BACKUP = ['idempotency', 'd1_migrations'];
+counter.get('/backup', async c => {
+  const rows = await all<{ name: string }>(c.env.DB, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`);
+  return c.json({ tables: rows.map(r => r.name).filter(n => !SKIP_IN_BACKUP.includes(n)) });
+});
+
+counter.get('/backup/:table', async c => {
+  const table = c.req.param('table');
+  const known = await one(c.env.DB, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table);
+  if (!known || SKIP_IN_BACKUP.includes(table) || !/^[a-z_0-9]+$/.test(table)) throw new HttpError(404, 'No such table');
+  const after = Number(c.req.query('after') ?? 0);
+  const limit = Math.min(Number(c.req.query('limit') ?? 2000), 2000);
+  return c.json(await all(c.env.DB, `SELECT rowid AS _rowid, * FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, limit));
+});
+
 // ---------- Reports ----------
 counter.get('/reports', async c => {
   const db = c.env.DB;
@@ -650,7 +588,7 @@ counter.get('/reports', async c => {
 // ---------- Settings, closed days, messages, audit ----------
 const EDITABLE = ['shop_name', 'shop_short', 'address', 'phone', 'whatsapp', 'maps_url', 'open', 'close', 'slot_step_min', 'gap_min', 'min_notice_min',
   'booking_window_days', 'cancel_before_min', 'default_duration_min', 'default_remind_days', 'service_due_time', 'appointment_reminder_time',
-  'quiet_start', 'quiet_end', 'bill_prefix', 'bill_thanks', 'gst_enabled', 'gstin', 'site_url'];
+  'quiet_start', 'quiet_end', 'bill_prefix', 'bill_thanks', 'birthday_offer', 'gst_enabled', 'gstin', 'site_url'];
 
 counter.get('/settings', async c => c.json(await getSettings(c.env.DB)));
 
