@@ -29,6 +29,8 @@ body {
 a { color: var(--gold-2); }
 a:hover { color: var(--cream); }
 :focus-visible { outline: 2px solid var(--gold-2); outline-offset: 3px; }
+::selection { background: var(--gold); color: var(--slate); }
+html { scrollbar-color: var(--rule) var(--slate); }
 h1, h2, h3 { font-family: var(--display); font-weight: 400; line-height: 1.15; margin: 0 0 0.5em; }
 h1 { font-size: clamp(2.4rem, 7vw, 4.6rem); letter-spacing: 0.02em; }
 h2 { font-size: clamp(1.7rem, 4vw, 2.4rem); }
@@ -210,7 +212,10 @@ p { margin: 0 0 1em; }
 
 @media (max-width: 760px) {
   .hero { grid-template-columns: 1fr; padding-top: 32px; }
-  .hero-logo { max-width: 240px; grid-row: 1; }
+  .hero-logo { max-width: 168px; grid-row: 1; box-shadow: 0 0 0 1px var(--gold), 0 0 0 8px var(--slate), 0 0 0 9px var(--rule); }
+  .stylists { grid-template-columns: repeat(2, 1fr); }
+  .stylist { padding: 12px 8px; }
+  .stylist img, .stylist-any { width: 56px; height: 56px; }
   .visit-grid { grid-template-columns: 1fr; gap: 16px; }
   .hide-small { display: none; }
   .steps > li { padding-left: 36px; }

@@ -3,7 +3,7 @@ import { rupees } from './api';
 import { useSelection } from './selection';
 
 export function Header() {
-  const { info } = useSelection();
+  const { info, chosen } = useSelection();
   return (
     <header className="site-header">
       <Link to="/" className="brand" aria-label="Elite Vogue home">
@@ -13,7 +13,7 @@ export function Header() {
       <nav>
         <a href="/#menu">Prices</a>
         {info && <a href={`tel:+91${info.phone.replace(/\s/g, '')}`} className="hide-small">Call</a>}
-        <Link to="/book" className="btn btn-gold btn-small">Book</Link>
+        {chosen.length ? <Link to="/book" className="btn btn-gold btn-small">Book</Link> : <a href="/#menu" className="btn btn-gold btn-small">Book</a>}
       </nav>
     </header>
   );

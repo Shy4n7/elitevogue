@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, rupees, todayIst, addDays, isQueued, customerRef, type Queued, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
 import { CustomerPicker, ErrorText, Page, toast, useLoad, useSubmitOnce } from '../ui';
@@ -31,7 +31,13 @@ export function NewBill() {
   // Next session: suggested from the shortest reminder interval on the bill until the biller changes it.
   const [nextVisit, setNextVisit] = useState('');
   const [nextTouched, setNextTouched] = useState(false);
-  useEffect(() => { if (customer?.gender) setForWhom(customer.gender === 'F' ? 'Women' : 'Men'); }, [customer?.id]);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const linesRef = useRef<HTMLUListElement>(null);
+  const lineCount = useRef(0);
+  useEffect(() => {
+    if (customer?.gender) setForWhom(customer.gender === 'F' ? 'Women' : 'Men');
+    if (customer && !editId) searchRef.current?.focus();
+  }, [customer?.id]);
 
   // Fill from a booking or from the bill being edited.
   useEffect(() => {
@@ -58,6 +64,11 @@ export function NewBill() {
       }).catch(e => setError(e.message));
     }
   }, [appointmentId, editId, services.length]);
+
+  useEffect(() => {
+    if (lines.length > lineCount.current) linesRef.current?.scrollTo({ top: linesRef.current.scrollHeight });
+    lineCount.current = lines.length;
+  }, [lines.length]);
 
   const subtotal = lines.reduce((n, l) => n + l.qty * (Number(l.price) || 0), 0);
   const disc = Number(discount) || 0;
@@ -163,7 +174,18 @@ export function NewBill() {
                 ))}
               </div>
             )}
-            <input className="search" value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'services' ? 'Search services, for example "facial" or "cut"' : 'Search products'} aria-label="Search" />
+            <input
+              ref={searchRef} className="search" value={q} onChange={e => setQ(e.target.value)} aria-label="Search" aria-describedby="search-hint"
+              placeholder={tab === 'services' ? 'Search services, for example "facial" or "cut"' : 'Search products'}
+              onKeyDown={e => {
+                if (e.key === 'Escape') return setQ('');
+                if (e.key !== 'Enter' || !q.trim() || !matches.length) return;
+                e.preventDefault();
+                if (tab === 'services') addService(matches[0] as Service);
+                else if ((matches[0] as Product).stock_qty > 0) addProduct(matches[0] as Product);
+              }}
+            />
+            <p id="search-hint" className="search-hint">{q.trim() && matches.length ? <>Press Enter to add <strong>{matches[0].name}</strong></> : 'Type to search, then press Enter to add the first match.'}</p>
             <div className="pick-grid">
               {tab === 'services'
                 ? (matches as Service[]).map(s => (
@@ -185,14 +207,14 @@ export function NewBill() {
         </div>
 
         <section className="card bill-summary">
-          <h2>Bill</h2>
-          {lines.length === 0 && <p className="muted">Tap services or products on the left to add them.</p>}
-          <ul className="lines">
+          <h2>Bill{lines.length > 0 && <span className="muted bill-count"> {lines.length} {lines.length === 1 ? 'item' : 'items'}</span>}</h2>
+          {lines.length === 0 && <p className="muted">Tap services or products to add them.</p>}
+          <ul className="lines" ref={linesRef}>
             {lines.map(l => (
               <li key={l.key}>
                 <div className="line-top">
                   <strong>{l.name}</strong>
-                  <button className="link" onClick={() => remove(l.key)} aria-label={`Remove ${l.name}`}>Remove</button>
+                  <button className="link line-remove" onClick={() => remove(l.key)} aria-label={`Remove ${l.name}`}>Remove</button>
                 </div>
                 <div className="line-fields">
                   {l.kind === 'service' ? (

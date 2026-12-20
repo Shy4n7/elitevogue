@@ -7,7 +7,7 @@ import { Header, Footer, BasketBar } from '../parts';
 type Filter = 'All' | 'Men' | 'Women';
 
 export function Home() {
-  const { services, info, picked, toggle } = useSelection();
+  const { services, info, picked, toggle, chosen } = useSelection();
   const [stylists, setStylists] = useState<Stylist[]>([]);
   const [filter, setFilter] = useState<Filter>('All');
 
@@ -125,7 +125,7 @@ export function Home() {
               </div>
             </div>
           )}
-          <p className="book-again"><Link to="/book" className="btn btn-gold">Book a visit</Link></p>
+          <p className="book-again">{chosen.length ? <Link to="/book" className="btn btn-gold">Book a visit</Link> : <a href="#menu" className="btn btn-gold">Pick services to book</a>}</p>
         </section>
       </main>
       <Footer />

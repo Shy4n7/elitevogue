@@ -64,6 +64,7 @@ function Layout() {
           <Route path="/reports" element={<Reports />} />
           <Route path="/messages" element={<Messages />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<Today />} />
         </Routes>
       </main>
       <Toaster />

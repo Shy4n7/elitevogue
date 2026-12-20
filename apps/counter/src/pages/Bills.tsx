@@ -29,7 +29,7 @@ export function Bills() {
               <td><Link to={`/bills/${b.id}`}>{b.bill_no}</Link></td>
               <td>{niceDateTime(b.created_at)}</td>
               <td>{b.customer}<div className="muted small">{b.phone}</div></td>
-              <td>{b.payment_mode.toUpperCase()}</td>
+              <td>{modeName(b.payment_mode)}</td>
               <td className="r">{b.discount ? rupees(b.discount) : ''}</td>
               <td className={`r${b.status === 'void' ? ' struck' : ''}`}>{rupees(b.total)}</td>
               <td>{b.flags.map(f => <Flag key={f} kind={f} />)}</td>
@@ -96,7 +96,7 @@ export function BillDetail() {
       <div className="bill-grid">
         <section className="card">
           <p><Link to={`/customers/${b.customer_id}`}><strong>{b.customer}</strong></Link> <span className="muted">{b.phone}</span></p>
-          <p className="muted">{niceDateTime(b.created_at)}, paid by {b.payment_mode.toUpperCase()}</p>
+          <p className="muted">{niceDateTime(b.created_at)}, paid by {modeName(b.payment_mode)}</p>
           <div className="flags">{b.flags.map(f => <Flag key={f} kind={f} />)}</div>
           {b.status === 'active' && <NextVisit billDate={b.created_at.slice(0, 10)} value={b.next_visit ?? ''} onSave={moveNext} />}
           <table className="table">
@@ -152,3 +152,5 @@ function NextVisit({ billDate, value, onSave }: { billDate: string; value: strin
     </div>
   );
 }
+
+const modeName = (m: string) => (m === 'upi' ? 'UPI' : m.charAt(0).toUpperCase() + m.slice(1));
