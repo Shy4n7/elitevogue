@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, rupees, niceDateTime, todayIst, addDays, type Bill } from '../api';
+import { api, rupees, niceDateTime, niceDay, todayIst, addDays, isQueued, type Bill } from '../api';
 import { ErrorText, Flag, Page, toast, useLoad } from '../ui';
 
 // Bill history. Bills with a discount, a changed price, a later edit or a void are highlighted.
@@ -55,6 +55,19 @@ export function BillDetail() {
     setVoiding(false);
     reload();
   }
+  async function moveNext(nextVisit: string) {
+    const was = b?.next_visit ?? '';
+    try {
+      const r = await api(`/bills/${id}/next-visit`, { method: 'PUT', body: { next_visit: nextVisit || null }, offlineLabel: `Next session for bill ${b?.bill_no}` });
+      if (isQueued(r)) return toast('No internet. The new date is saved on this PC and goes up when the internet is back.');
+      toast(nextVisit ? `Next session moved to ${niceDay(nextVisit)}. The reminder moves with it.` : 'Next session removed.', {
+        undo: async () => { await api(`/bills/${id}/next-visit`, { method: 'PUT', body: { next_visit: was || null } }); reload(); },
+      });
+      reload();
+    } catch (err) {
+      toast((err as Error).message);
+    }
+  }
   async function resend() {
     await api(`/bills/${id}/resend`, { method: 'POST' });
     toast('Bill sent again on WhatsApp.');
@@ -85,6 +98,7 @@ export function BillDetail() {
           <p><Link to={`/customers/${b.customer_id}`}><strong>{b.customer}</strong></Link> <span className="muted">{b.phone}</span></p>
           <p className="muted">{niceDateTime(b.created_at)}, paid by {b.payment_mode.toUpperCase()}</p>
           <div className="flags">{b.flags.map(f => <Flag key={f} kind={f} />)}</div>
+          {b.status === 'active' && <NextVisit billDate={b.created_at.slice(0, 10)} value={b.next_visit ?? ''} onSave={moveNext} />}
           <table className="table">
             <thead><tr><th>Item</th><th>Stylist</th><th className="r">Qty</th><th className="r">Amount</th></tr></thead>
             <tbody>
@@ -122,5 +136,19 @@ export function BillDetail() {
         </section>
       </div>
     </Page>
+  );
+}
+
+function NextVisit({ billDate, value, onSave }: { billDate: string; value: string; onSave: (v: string) => Promise<void> }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <div className="next-visit">
+      <label className="inline" htmlFor="bill-next-visit">Next session</label>
+      <input id="bill-next-visit" type="date" min={addDays(billDate, 1)} value={v} onChange={e => setV(e.target.value)} />
+      {v !== value && <button className="btn" onClick={() => onSave(v)}>Save date</button>}
+      {v === value && !value && <span className="muted small">Not set</span>}
+      {v !== value && value && <span className="muted small">Was {niceDay(value)}</span>}
+    </div>
   );
 }

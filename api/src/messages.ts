@@ -7,7 +7,7 @@ type Vars = Record<string, string | number>;
 
 const TEMPLATES: Record<string, (v: Vars) => string> = {
   opt_in: v => `Hi ${v.name}, this is ${v.shop}. We will send your bills and appointment reminders on this number. Reply STOP anytime to stop these messages.`,
-  bill: v => `Hi ${v.name}, here is your bill from ${v.shop}.\nBill ${v.bill_no} | ${v.date}\n${v.lines}\n${v.discount_line}Total: Rs ${v.total} (${v.mode})\n${v.thanks}\n${v.address}\nPh: ${v.phone}`,
+  bill: v => `Hi ${v.name}, here is your bill from ${v.shop}.\nBill ${v.bill_no} | ${v.date}\n${v.lines}\n${v.discount_line}Total: Rs ${v.total} (${v.mode})\n${v.next_line}${v.thanks}\nPh: ${v.phone}`,
   booking_confirmed: v => `Hi ${v.name}, your appointment at ${v.shop} is confirmed for ${v.when} with ${v.stylist}.\nServices: ${v.services}\nPlease pay at the salon. To cancel: ${v.cancel_url}`,
   appointment_reminder: v => `Hi ${v.name}, a reminder of your appointment at ${v.shop} tomorrow, ${v.when}, with ${v.stylist}. To cancel: ${v.cancel_url}`,
   service_due: v => `Hi ${v.name}, it has been ${v.days} days since your ${v.service} at ${v.shop}. Book your next visit at ${v.site_url} or call ${v.phone}.`,

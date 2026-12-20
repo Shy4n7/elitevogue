@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, rupees, isQueued, customerRef, type Queued, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
+import { api, rupees, todayIst, addDays, isQueued, customerRef, type Queued, type Bill, type BillItem, type Customer, type Product, type Service, type Staff } from '../api';
 import { CustomerPicker, ErrorText, Page, toast, useLoad, useSubmitOnce } from '../ui';
 
 // price is '' while the price box is empty, so a cleared box is not saved as a free service.
@@ -27,6 +27,11 @@ export function NewBill() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [billNo, setBillNo] = useState('');
+  const [forWhom, setForWhom] = useState<'Men' | 'Women' | 'All'>('All');
+  // Next session: suggested from the shortest reminder interval on the bill until the biller changes it.
+  const [nextVisit, setNextVisit] = useState('');
+  const [nextTouched, setNextTouched] = useState(false);
+  useEffect(() => { if (customer?.gender) setForWhom(customer.gender === 'F' ? 'Women' : 'Men'); }, [customer?.id]);
 
   // Fill from a booking or from the bill being edited.
   useEffect(() => {
@@ -47,6 +52,8 @@ export function NewBill() {
         setCustomer({ id: b.customer_id, name: b.customer, phone: b.phone } as Customer);
         setDiscount(b.discount ? String(b.discount) : '');
         setMode(b.payment_mode as 'cash');
+        setNextVisit(b.next_visit ?? '');
+        setNextTouched(true);
         setLines((b.items ?? []).map(it => ({ ...it, key: nextKey++, list_price: it.price })));
       }).catch(e => setError(e.message));
     }
@@ -60,14 +67,20 @@ export function NewBill() {
   // A save error is about the bill as it was; once the biller changes it, the message goes.
   useEffect(() => setError(''), [lines, discount, mode, customer]);
 
+  const suggestedNext = useMemo(() => {
+    const days = lines.filter(l => l.kind === 'service').map(l => services.find(s => s.id === l.service_id)?.remind_after_days).filter((d): d is number => !!d);
+    return days.length ? addDays(todayIst(), Math.min(...days)) : '';
+  }, [lines, services]);
+  const next = nextTouched ? nextVisit : suggestedNext;
+
   const matches = useMemo(() => {
     const term = q.trim().toLowerCase();
     if (tab === 'services') {
-      const list = services.filter(s => s.active && (!term || `${s.name} ${s.category}`.toLowerCase().includes(term)));
+      const list = services.filter(s => s.active && (forWhom === 'All' || s.for_whom === forWhom || s.for_whom === 'All') && (!term || `${s.name} ${s.category}`.toLowerCase().includes(term)));
       return list.slice(0, term ? 40 : 18);
     }
     return products.filter(p => p.active && (!term || `${p.name} ${p.brand ?? ''}`.toLowerCase().includes(term)));
-  }, [q, tab, services, products]);
+  }, [q, tab, services, products, forWhom]);
 
   function addService(s: Service) {
     setLines(ls => [...ls, { key: nextKey++, kind: 'service', service_id: s.id, name: s.name, staff_id: defaultStaff || null, qty: 1, price: s.price, list_price: s.price, price_type: s.price_type }]);
@@ -103,8 +116,8 @@ export function NewBill() {
     try {
       const offlineLabel = `${editId ? `Edit to bill ${billNo}` : 'Bill'} for ${customer.name}, ${rupees(total)}`;
       const bill = await submit(once => (editId
-        ? api<Bill | Queued>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode }, offlineLabel, once })
-        : api<Bill | Queued>('/bills', { method: 'POST', body: { ...customerRef(customer), appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode }, offlineLabel, once })));
+        ? api<Bill | Queued>(`/bills/${editId}`, { method: 'PUT', body: { items, discount: disc, payment_mode: mode, next_visit: next || null }, offlineLabel, once })
+        : api<Bill | Queued>('/bills', { method: 'POST', body: { ...customerRef(customer), appointment_id: appointmentId ? Number(appointmentId) : undefined, items, discount: disc, payment_mode: mode, next_visit: next || null }, offlineLabel, once })));
       if (!bill) return;
       if (isQueued(bill)) {
         toast('No internet. The bill is saved on this PC and goes out on WhatsApp when the internet is back.');
@@ -143,6 +156,13 @@ export function NewBill() {
                 </label>
               )}
             </div>
+            {tab === 'services' && (
+              <div className="tabs for-whom" role="radiogroup" aria-label="Services for">
+                {(['Men', 'Women', 'All'] as const).map(w => (
+                  <button key={w} role="radio" aria-checked={forWhom === w} className={forWhom === w ? 'on' : ''} onClick={() => setForWhom(w)}>{w}</button>
+                ))}
+              </div>
+            )}
             <input className="search" value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'services' ? 'Search services, for example "facial" or "cut"' : 'Search products'} aria-label="Search" />
             <div className="pick-grid">
               {tab === 'services'
@@ -196,6 +216,9 @@ export function NewBill() {
             <dt><label htmlFor="disc">Discount</label></dt>
             <dd><input id="disc" type="number" min={0} className={`num${discError ? ' bad' : ''}`} value={discount} onChange={e => setDiscount(e.target.value)} placeholder="0" aria-invalid={!!discError} aria-describedby="disc-error" /></dd>
             {discError && <dd id="disc-error" className="field-error">{discError}</dd>}
+            <dt><label htmlFor="next-visit">Next session</label></dt>
+            <dd><input id="next-visit" type="date" min={addDays(todayIst(), 1)} value={next} onChange={e => { setNextTouched(true); setNextVisit(e.target.value); }} /></dd>
+            <dd className="field-hint">{next ? 'On the WhatsApp bill. A reminder goes out that day.' : 'No next session on this bill.'}</dd>
             <dt className="grand">Total</dt><dd className="grand">{rupees(total)}</dd>
           </dl>
 

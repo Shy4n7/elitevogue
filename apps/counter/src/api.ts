@@ -22,6 +22,14 @@ export async function api<T = any>(path: string, init?: { method?: string; body?
   return data as T;
 }
 
+// On the salon PC the local counter can answer at once from its saved copy; cached says it did.
+export async function getFast<T>(path: string): Promise<{ data: T; cached: boolean }> {
+  const res = await fetch(`${BASE}/api${path}`, { headers: { 'X-Cache-First': '1' } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.');
+  return { data: data as T, cached: res.headers.has('X-Cached-At') };
+}
+
 export const mediaUrl = (key?: string | null) => (key ? `${BASE}/media/${key}` : '');
 export const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
@@ -30,6 +38,8 @@ export function todayIst() {
   const d = new Date(Date.now() + 330 * 60000);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
+export const niceDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
 export function addDays(date: string, n: number) {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -55,4 +65,4 @@ export type Service = { id: number; category: string; name: string; for_whom: st
 export type Staff = { id: number; name: string; role: string | null; phone: string | null; photo_key: string | null; color: string; active: number; service_ids: number[]; hours: { weekday: number; start: string; end: string }[]; leaves: string[] };
 export type Product = { id: number; name: string; brand: string | null; price: number; stock_qty: number; low_stock_at: number; active: number };
 export type BillItem = { id?: number; kind: 'service' | 'product'; service_id?: number | null; product_id?: number | null; name: string; staff_id?: number | null; stylist?: string | null; qty: number; price: number };
-export type Bill = { id: number; bill_no: string; customer_id: number; customer: string; phone: string; subtotal: number; discount: number; total: number; payment_mode: string; status: string; created_at: string; edited_at: string | null; flags: string[]; items?: BillItem[]; edit_log?: any[] };
+export type Bill = { id: number; bill_no: string; customer_id: number; customer: string; phone: string; subtotal: number; discount: number; total: number; payment_mode: string; status: string; created_at: string; edited_at: string | null; next_visit?: string | null; flags: string[]; items?: BillItem[]; edit_log?: any[] };

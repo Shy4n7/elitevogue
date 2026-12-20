@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, rupees, niceDate, niceDateTime, todayIst, type Customer } from '../api';
-import { ErrorText, Flag, Page, toast, useLoad } from '../ui';
+import { ErrorText, Flag, Page, matchCustomers, toast, useListKeys, useLoad } from '../ui';
 
 export function Customers() {
   const [q, setQ] = useState('');
-  const [debounced, setDebounced] = useState('');
-  useEffect(() => { const t = window.setTimeout(() => setDebounced(q.trim()), 250); return () => window.clearTimeout(t); }, [q]);
-  const { data, error } = useLoad<Customer[]>(`/customers?q=${encodeURIComponent(debounced)}`);
+  const navigate = useNavigate();
+  const { data, error } = useLoad<Customer[]>('/customers?all=1');
+  const shown = matchCustomers(data ?? [], q);
+  const keys = useListKeys(shown, c => navigate(`/customers/${c.id}`));
 
   return (
     <Page title="Customers">
-      <input className="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search by phone digits or name" aria-label="Search customers" />
+      <input className="search" autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={keys.onKeyDown} placeholder="Type a name or phone digits. Up and down arrows move, Enter opens." aria-label="Search customers" />
+      {data && <p className="muted small">{q.trim() ? `${shown.length} of ${data.length} customers` : `${data.length} customers, most recent visit first`}</p>}
       <ErrorText>{error}</ErrorText>
       <table className="table">
         <thead><tr><th>Name</th><th>Phone</th><th className="r">Visits</th><th>Last visit</th><th>WhatsApp</th></tr></thead>
         <tbody>
-          {(data ?? []).map(c => (
-            <tr key={c.id}>
+          {shown.map((c, i) => (
+            <tr key={c.id} className={i === keys.active ? 'on' : ''} onMouseEnter={() => keys.setActive(i)} onClick={() => navigate(`/customers/${c.id}`)}>
               <td><Link to={`/customers/${c.id}`}>{c.name}</Link></td>
               <td>{c.phone}</td>
               <td className="r">{c.visits}</td>
@@ -25,7 +27,7 @@ export function Customers() {
               <td>{c.whatsapp_opt_in ? (c.reminders_paused ? 'Reminders paused' : 'Yes') : <span className="warn">No consent</span>}</td>
             </tr>
           ))}
-          {data && !data.length && <tr><td colSpan={5} className="muted">No customer matches "{debounced}". New customers are added from New bill.</td></tr>}
+          {data && !shown.length && <tr><td colSpan={5} className="muted">{q.trim() ? `No customer matches "${q.trim()}".` : 'No customers yet.'} New customers are added from New bill.</td></tr>}
         </tbody>
       </table>
     </Page>
@@ -38,7 +40,10 @@ export function CustomerDetail() {
   const { id } = useParams();
   const { data, error, reload } = useLoad<any>(`/customers/${id}`);
   const [form, setForm] = useState<any>(null);
-  useEffect(() => { if (data) setForm({ ...data.customer }); }, [data]);
+  const [touched, setTouched] = useState(false);
+  useEffect(() => { setTouched(false); setForm(null); }, [id]);
+  // Live data can arrive just after the saved copy; it must not wipe what is being typed.
+  useEffect(() => { if (data && data.customer.id === Number(id) && !touched) setForm({ ...data.customer }); }, [data]);
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -108,7 +113,7 @@ export function CustomerDetail() {
           </section>
         </div>
 
-        <form className="card form-grid" onSubmit={saveProfile}>
+        <form className="card form-grid" onSubmit={saveProfile} onChange={() => setTouched(true)}>
           <h2>Details</h2>
           <label>Name<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
           <label>Mobile number<input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} inputMode="numeric" /></label>

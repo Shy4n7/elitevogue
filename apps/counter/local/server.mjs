@@ -22,6 +22,7 @@ const OFFLINE_WRITES = [
   ['POST', /^\/api\/bills$/],
   ['PUT', /^\/api\/bills\/\d+$/],
   ['POST', /^\/api\/bills\/\d+\/void$/],
+  ['PUT', /^\/api\/bills\/\d+\/next-visit$/],
   ['POST', /^\/api\/products\/\d+\/stock$/],
 ];
 const canQueue = (method, pathname) => OFFLINE_WRITES.some(([m, re]) => m === method && re.test(pathname));
@@ -102,6 +103,9 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
   async function handleApi(req, res, url) {
     const pathAndQuery = url.pathname + url.search;
     if (req.method === 'GET') {
+      // The screen asks for the saved copy first so it shows at once, then asks again for live data.
+      const saved = cache[pathAndQuery];
+      if (saved && req.headers['x-cache-first']) return json(res, 200, JSON.parse(saved.body), { 'X-Cached-At': saved.at });
       const r = await upstream('GET', pathAndQuery);
       if (r) {
         if (r.status === 200 && url.pathname.startsWith('/api/')) {
@@ -111,7 +115,6 @@ export function createCounter({ api, key, distDir, dataDir, now = () => new Date
         res.writeHead(r.status, { 'Content-Type': r.type, ...(r.cacheControl ? { 'Cache-Control': r.cacheControl } : {}) });
         return res.end(r.data);
       }
-      const saved = cache[pathAndQuery];
       if (saved) return json(res, 200, JSON.parse(saved.body), { 'X-Offline-Since': saved.at });
       return json(res, 503, { error: 'No internet, and this screen has not been opened on this PC before.' });
     }

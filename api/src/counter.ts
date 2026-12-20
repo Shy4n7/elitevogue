@@ -5,7 +5,7 @@ import { all, one, run, getSettings, audit, cleanPhone, token, HttpError, type E
 import { findSlots, pickStaffForSlot, serviceTotals } from './slots';
 import { queueMessage, cancelMessages, dispatchDue } from './messages';
 import { queueBookingMessages } from './public';
-import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty } from './time';
+import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty, weekday } from './time';
 import { madeAt } from './access';
 
 export const counter = new Hono<{ Bindings: Env }>();
@@ -14,24 +14,38 @@ export const counter = new Hono<{ Bindings: Env }>();
 counter.get('/today', async c => {
   const db = c.env.DB;
   const today = todayIst();
-  const appointments = await appointmentsOn(db, today);
-  const sales = await one<any>(db, `SELECT COUNT(*) AS bills, COALESCE(SUM(total), 0) AS total FROM bills WHERE status = 'active' AND substr(created_at, 1, 10) = ?`, today);
-  const lowStock = await all(db, 'SELECT id, name, stock_qty, low_stock_at FROM products WHERE active = 1 AND stock_qty <= low_stock_at ORDER BY stock_qty');
-  const staff = await all(db, 'SELECT id, name, color, photo_key FROM staff WHERE active = 1 ORDER BY sort');
-  const special = await one(db, 'SELECT * FROM special_days WHERE date = ?', today);
-  const queued = await one<any>(db, `SELECT COUNT(*) AS n FROM messages WHERE status = 'scheduled'`);
-  return c.json({ date: today, appointments, sales, low_stock: lowStock, staff, special_day: special, scheduled_messages: queued?.n ?? 0 });
+  const [appts, items, sales, lowStock, staff, special, queued] = await db.batch<any>([
+    ...appointmentQueries(db, today),
+    db.prepare(`SELECT COUNT(*) AS bills, COALESCE(SUM(total), 0) AS total FROM bills WHERE status = 'active' AND substr(created_at, 1, 10) = ?`).bind(today),
+    db.prepare('SELECT id, name, stock_qty, low_stock_at FROM products WHERE active = 1 AND stock_qty <= low_stock_at ORDER BY stock_qty'),
+    db.prepare('SELECT id, name, color, photo_key FROM staff WHERE active = 1 ORDER BY sort'),
+    db.prepare('SELECT * FROM special_days WHERE date = ?').bind(today),
+    db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE status = 'scheduled'`),
+  ]);
+  return c.json({
+    date: today, appointments: withServices(appts.results, items.results), sales: sales.results[0], low_stock: lowStock.results,
+    staff: staff.results, special_day: special.results[0] ?? null, scheduled_messages: queued.results[0]?.n ?? 0,
+  });
 });
 
+// The database is far away, so a screen's queries go in one batch: one round trip instead of one per row.
+function appointmentQueries(db: D1Database, date: string) {
+  return [
+    db.prepare(`SELECT a.*, cu.name AS customer, cu.phone, st.name AS stylist, st.color
+      FROM appointments a JOIN customers cu ON cu.id = a.customer_id JOIN staff st ON st.id = a.staff_id
+      WHERE substr(a.start_at, 1, 10) = ? ORDER BY a.start_at`).bind(date),
+    db.prepare(`SELECT ai.appointment_id, ai.service_id, sv.name, ai.price, ai.duration_min
+      FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id JOIN appointments a ON a.id = ai.appointment_id
+      WHERE substr(a.start_at, 1, 10) = ? ORDER BY ai.rowid`).bind(date),
+  ];
+}
+
+const withServices = (appts: any[], items: any[]) =>
+  appts.map(a => ({ ...a, services: items.filter(i => i.appointment_id === a.id).map(({ appointment_id, ...rest }) => rest) }));
+
 async function appointmentsOn(db: D1Database, date: string) {
-  const rows = await all<any>(db,
-    `SELECT a.*, cu.name AS customer, cu.phone, st.name AS stylist, st.color
-     FROM appointments a JOIN customers cu ON cu.id = a.customer_id JOIN staff st ON st.id = a.staff_id
-     WHERE substr(a.start_at, 1, 10) = ? ORDER BY a.start_at`, date);
-  for (const r of rows) {
-    r.services = await all(db, 'SELECT ai.service_id, sv.name, ai.price, ai.duration_min FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ?', r.id);
-  }
-  return rows;
+  const [appts, items] = await db.batch<any>(appointmentQueries(db, date));
+  return withServices(appts.results, items.results);
 }
 
 // ---------- Customers ----------
@@ -43,8 +57,8 @@ counter.get('/customers', async c => {
             (SELECT COUNT(*) FROM bills b WHERE b.customer_id = cu.id AND b.status = 'active') AS visits
      FROM customers cu
      WHERE (? = '' OR cu.phone LIKE ? OR cu.name LIKE ?)
-     ORDER BY last_visit IS NULL, last_visit DESC LIMIT 50`,
-    q, digits ? `%${digits}%` : '-', `%${q}%`);
+     ORDER BY last_visit IS NULL, last_visit DESC, cu.name LIMIT ?`,
+    q, digits ? `%${digits}%` : '-', `%${q}%`, c.req.query('all') ? -1 : 50);
   return c.json(rows);
 });
 
@@ -141,15 +155,15 @@ counter.put('/customers/:id/reminders/:serviceId', async c => {
   return c.json(await customerReminders(db, customerId));
 });
 
-async function scheduleServiceDue(db: D1Database, customerId: number, serviceId: number, visitAt: string) {
+async function scheduleServiceDue(db: D1Database, customerId: number, serviceId: number, visitAt: string, on?: string) {
   const cust = await one<any>(db, 'SELECT reminders_paused FROM customers WHERE id = ?', customerId);
   if (!cust || cust.reminders_paused) return;
   const sv = await one<any>(db, 'SELECT name, remind_after_days FROM services WHERE id = ?', serviceId);
   const o = await one<any>(db, 'SELECT remind_after_days, paused FROM customer_service_reminders WHERE customer_id = ? AND service_id = ?', customerId, serviceId);
   if (!sv || o?.paused) return;
-  const days = o?.remind_after_days ?? sv.remind_after_days;
+  const days = on ? Math.round((Date.parse(on) - Date.parse(visitAt.slice(0, 10))) / 86400000) : o?.remind_after_days ?? sv.remind_after_days;
   const s = await getSettings(db);
-  const when = `${addDays(visitAt.slice(0, 10), days)}T${s.service_due_time}`;
+  const when = `${on ?? addDays(visitAt.slice(0, 10), days)}T${s.service_due_time}`;
   if (when <= nowIst()) return;
   await queueMessage(db, { customerId, template: 'service_due', vars: { days, service: sv.name }, scheduledFor: when, refType: 'service', refId: serviceId });
 }
@@ -204,13 +218,19 @@ counter.put('/services', async c => {
 // ---------- Staff ----------
 counter.get('/staff', async c => {
   const db = c.env.DB;
-  const staff = await all<any>(db, 'SELECT * FROM staff ORDER BY sort');
-  for (const s of staff) {
-    s.service_ids = (await all<any>(db, 'SELECT service_id FROM staff_services WHERE staff_id = ?', s.id)).map(r => r.service_id);
-    s.hours = await all(db, 'SELECT weekday, start, end FROM staff_hours WHERE staff_id = ? ORDER BY weekday', s.id);
-    s.leaves = (await all<any>(db, 'SELECT date FROM staff_leaves WHERE staff_id = ? AND date >= ? ORDER BY date', s.id, todayIst())).map(r => r.date);
-  }
-  return c.json(staff);
+  const [staff, services, hours, leaves] = await db.batch<any>([
+    db.prepare('SELECT * FROM staff ORDER BY sort'),
+    db.prepare('SELECT staff_id, service_id FROM staff_services'),
+    db.prepare('SELECT staff_id, weekday, start, end FROM staff_hours ORDER BY weekday'),
+    db.prepare('SELECT staff_id, date FROM staff_leaves WHERE date >= ? ORDER BY date').bind(todayIst()),
+  ]);
+  const of = (rows: any[], id: number) => rows.filter(r => r.staff_id === id);
+  return c.json(staff.results.map(s => ({
+    ...s,
+    service_ids: of(services.results, s.id).map(r => r.service_id),
+    hours: of(hours.results, s.id).map(({ staff_id, ...h }) => h),
+    leaves: of(leaves.results, s.id).map(r => r.date),
+  })));
 });
 
 counter.post('/staff', async c => {
@@ -426,6 +446,24 @@ async function checkStock(db: D1Database, items: { kind: string; product_id: num
   }
 }
 
+function nextVisit(raw: unknown, billAt: string): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const day = billAt.slice(0, 10);
+  if (!isDate(raw) || raw <= day || raw > addDays(day, 366)) throw new HttpError(400, 'Pick a next session date after the bill date, within a year');
+  return raw;
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const niceDay = (date: string) => `${DAYS[weekday(date)]}, ${pretty(date)}`;
+
+// With an agreed next session there is one reminder, on that day. Without one, each service reminds on its own interval.
+async function planReminders(db: D1Database, customerId: number, serviceIds: number[], visitAt: string, next: string | null) {
+  for (const sid of serviceIds) await cancelMessages(db, { refType: 'service', refId: sid, customerId, template: 'service_due' });
+  const ids = [...new Set(serviceIds)];
+  if (next) { if (ids.length) await scheduleServiceDue(db, customerId, ids[0], visitAt, next); }
+  else for (const sid of ids) await scheduleServiceDue(db, customerId, sid, visitAt);
+}
+
 async function nextBillNo(db: D1Database) {
   const s = await getSettings(db);
   const n = Number(s.bill_seq) + 1;
@@ -444,6 +482,7 @@ counter.post('/bills', async c => {
   if (!customer) throw new HttpError(400, 'Pick a customer');
   const items = await priceItems(db, b.items);
   const t = totals(items, b.discount);
+  const next = nextVisit(b.next_visit, now);
   await checkStock(db, items);
   if (b.appointment_id) {
     const billed = await one<{ bill_no: string }>(db, `SELECT bill_no FROM bills WHERE appointment_id = ? AND status = 'active'`, Number(b.appointment_id));
@@ -453,8 +492,8 @@ counter.post('/bills', async c => {
   // Price changes at the counter are allowed; they are recorded so bill history can highlight them.
   const priceChanges = items.filter(it => it.price !== it.list_price).map(it => ({ item: it.name, list: it.list_price, charged: it.price }));
   const log = priceChanges.length ? [{ at: now, what: 'price changed at billing', changes: priceChanges }] : [];
-  const res = await run(db, `INSERT INTO bills (bill_no, customer_id, appointment_id, subtotal, discount, tax, total, payment_mode, status, created_at, edit_log) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?)`,
-    billNo, customer.id, b.appointment_id ?? null, t.subtotal, t.discount, t.total, b.payment_mode, now, log.length ? JSON.stringify(log) : null);
+  const res = await run(db, `INSERT INTO bills (bill_no, customer_id, appointment_id, subtotal, discount, tax, total, payment_mode, status, created_at, edit_log, next_visit) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)`,
+    billNo, customer.id, b.appointment_id ?? null, t.subtotal, t.discount, t.total, b.payment_mode, now, log.length ? JSON.stringify(log) : null, next);
   const billId = res.meta.last_row_id as number;
   for (const it of items) {
     await run(db, 'INSERT INTO bill_items (bill_id, kind, service_id, product_id, name, staff_id, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -465,11 +504,8 @@ counter.post('/bills', async c => {
     }
   }
   if (b.appointment_id) await run(db, `UPDATE appointments SET status = 'done' WHERE id = ?`, Number(b.appointment_id));
-  // A new visit replaces any pending "time for your next visit" reminder for the same service.
-  for (const it of items.filter(x => x.kind === 'service')) {
-    await cancelMessages(db, { refType: 'service', refId: it.service_id!, customerId: customer.id, template: 'service_due' });
-    await scheduleServiceDue(db, customer.id, it.service_id!, now);
-  }
+  // A new visit replaces any pending "time for your next visit" reminder for the same services.
+  await planReminders(db, customer.id, items.filter(x => x.kind === 'service').map(x => x.service_id!), now, next);
   const msgId = await sendBillMessage(c.env, billId);
   return c.json({ ...(await billWithItems(db, billId)), message_id: msgId });
 });
@@ -483,6 +519,7 @@ async function sendBillMessage(env: Env, billId: number) {
     bill_no: bill.bill_no, date: pretty(bill.created_at), lines: lines.join('\n'), lines_flat: lines.join(' | '),
     discount_line: bill.discount ? `Discount: Rs ${bill.discount}\n` : '', total: bill.total,
     mode: bill.payment_mode.toUpperCase(), thanks: s.bill_thanks,
+    next_line: bill.next_visit ? `Next session: ${niceDay(bill.next_visit)}\n` : '',
   };
   const id = await queueMessage(db, { customerId: bill.customer_id, template: 'bill', vars, refType: 'bill', refId: billId });
   if (id) await dispatchDue(env, [id]);
@@ -535,6 +572,7 @@ counter.put('/bills/:id', async c => {
   const t = totals(items, b.discount ?? old.discount);
   await checkStock(db, items, old.items.filter((x: any) => x.kind === 'product'));
   const now = madeAt(c);
+  const next = b.next_visit === undefined ? old.next_visit : nextVisit(b.next_visit, old.created_at);
   for (const it of old.items) if (it.kind === 'product') await stockMove(db, it.product_id, it.qty, id, now);
   await run(db, 'DELETE FROM bill_items WHERE bill_id = ?', id);
   for (const it of items) {
@@ -542,10 +580,32 @@ counter.put('/bills/:id', async c => {
       id, it.kind, it.service_id, it.product_id, it.name, it.staff_id, it.qty, it.price);
     if (it.kind === 'product') await stockMove(db, it.product_id!, -it.qty, id, now);
   }
-  const change = { at: now, what: 'bill edited', before: { total: old.total, discount: old.discount, mode: old.payment_mode, items: old.items.map((i: any) => `${i.name} x${i.qty} @ ${i.price}`) }, after: { total: t.total, discount: t.discount, mode } };
+  const change = { at: now, what: 'bill edited', before: { total: old.total, discount: old.discount, mode: old.payment_mode, next_visit: old.next_visit, items: old.items.map((i: any) => `${i.name} x${i.qty} @ ${i.price}`) }, after: { total: t.total, discount: t.discount, mode, next_visit: next } };
   const log = [...old.edit_log, change];
-  await run(db, 'UPDATE bills SET subtotal = ?, discount = ?, total = ?, payment_mode = ?, edited_at = ?, edit_log = ? WHERE id = ?', t.subtotal, t.discount, t.total, mode, now, JSON.stringify(log), id);
+  await run(db, 'UPDATE bills SET subtotal = ?, discount = ?, total = ?, payment_mode = ?, edited_at = ?, edit_log = ?, next_visit = ? WHERE id = ?', t.subtotal, t.discount, t.total, mode, now, JSON.stringify(log), next, id);
+  const serviceIds = (list: any[]) => list.filter(x => x.kind === 'service').map(x => x.service_id);
+  await cancelReminders(db, old.customer_id, serviceIds(old.items));
+  await planReminders(db, old.customer_id, serviceIds(items), old.created_at, next);
   await audit(db, now, 'bill.edit', 'bill', id, change);
+  return c.json(await billWithItems(db, id));
+});
+
+async function cancelReminders(db: D1Database, customerId: number, serviceIds: number[]) {
+  for (const sid of serviceIds) await cancelMessages(db, { refType: 'service', refId: sid, customerId, template: 'service_due' });
+}
+
+// Move only the next session, from the bill screen. The reminder moves with it; the bill already sent is not re-sent.
+counter.put('/bills/:id/next-visit', async c => {
+  const id = Number(c.req.param('id'));
+  const db = c.env.DB;
+  const bill = await billWithItems(db, id);
+  if (bill.status !== 'active') throw new HttpError(409, 'This bill is void');
+  const b = await c.req.json<any>().catch(() => ({}));
+  const next = nextVisit(b.next_visit, bill.created_at);
+  const now = madeAt(c);
+  await run(db, 'UPDATE bills SET next_visit = ? WHERE id = ?', next, id);
+  await planReminders(db, bill.customer_id, bill.items.filter((x: any) => x.kind === 'service').map((x: any) => x.service_id), bill.created_at, next);
+  await audit(db, now, 'bill.next_visit', 'bill', id, { before: bill.next_visit, after: next });
   return c.json(await billWithItems(db, id));
 });
 

@@ -206,3 +206,49 @@ test('undo a removed closed day puts it back', async () => {
   assert.deepEqual([day.closed, day.open, day.close, day.note], [0, '11:00', '15:00', 'Half day']);
   await call('DELETE', `/api/special-days/${date}`);
 });
+
+test('next session: on the WhatsApp bill without the address, one reminder that day, and it can be moved', async () => {
+  const c = (await call('POST', '/api/customers', { phone: phone(), name: 'Next Session', whatsapp_opt_in: true })).data;
+  const next = istDate(20);
+  const items = [{ kind: 'service', service_id: 1, staff_id: 1 }, { kind: 'service', service_id: 3, staff_id: 1 }];
+  const bill = (await call('POST', '/api/bills', { customer_id: c.id, payment_mode: 'cash', items, next_visit: next })).data;
+  assert.equal(bill.next_visit, next);
+  assert.match(bill.message.body, /Next session: \w{3}, \d+ \w{3}/);
+  const settings = (await call('GET', '/api/settings')).data;
+  assert.ok(!bill.message.body.includes(settings.address), 'no shop address on the bill');
+
+  const due = async () => (await call('GET', `/api/customers/${c.id}`)).data.messages.filter(m => m.template === 'service_due' && m.status === 'scheduled');
+  let pending = await due();
+  assert.equal(pending.length, 1, 'one reminder for the visit, not one per service');
+  assert.ok(pending[0].scheduled_for.startsWith(next));
+
+  const later = istDate(40);
+  const moved = await call('PUT', `/api/bills/${bill.id}/next-visit`, { next_visit: later });
+  assert.equal(moved.status, 200);
+  pending = await due();
+  assert.equal(pending.length, 1);
+  assert.ok(pending[0].scheduled_for.startsWith(later));
+
+  assert.equal((await call('PUT', `/api/bills/${bill.id}/next-visit`, { next_visit: istDate(0) })).status, 400, 'not on or before the bill day');
+  assert.equal((await call('PUT', `/api/bills/${bill.id}/next-visit`, { next_visit: 'soon' })).status, 400);
+  assert.equal((await call('PUT', `/api/bills/${bill.id}/next-visit`, { next_visit: null })).data.next_visit, null);
+  assert.equal((await due()).length, 2, 'no date: each service reminds on its own interval again');
+});
+
+test('customer list can return everyone for instant search on the counter', async () => {
+  for (let i = 0; i < 3; i++) await call('POST', '/api/customers', { phone: phone(), name: `Listed ${i}` });
+  const some = (await call('GET', '/api/customers?q=')).data;
+  const everyone = (await call('GET', '/api/customers?all=1')).data;
+  assert.ok(some.length <= 50);
+  assert.ok(everyone.length >= some.length);
+  assert.equal(new Set(everyone.map(c => c.id)).size, everyone.length);
+});
+
+test('today and staff screens keep their shape after batching', async () => {
+  const today = (await call('GET', '/api/today')).data;
+  for (const k of ['date', 'appointments', 'sales', 'low_stock', 'staff', 'scheduled_messages']) assert.ok(k in today, k);
+  for (const a of today.appointments) assert.ok(Array.isArray(a.services) && a.services.every(s => s.name && !('appointment_id' in s)));
+  const staff = (await call('GET', '/api/staff')).data;
+  assert.ok(staff.length && staff.every(s => Array.isArray(s.service_ids) && Array.isArray(s.hours) && Array.isArray(s.leaves)));
+  assert.ok(staff[0].hours.every(h => 'weekday' in h && !('staff_id' in h)));
+});

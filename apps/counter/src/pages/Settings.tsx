@@ -13,7 +13,9 @@ const GROUPS: [string, [string, string, string?][]][] = [
 export function Settings() {
   const { data, error, setData } = useLoad<Record<string, string>>('/settings');
   const [f, setF] = useState<Record<string, string>>({});
-  useEffect(() => { if (data) setF(data); }, [data]);
+  const [touched, setTouched] = useState(false);
+  // Live data can arrive just after the saved copy; it must not wipe what is being typed.
+  useEffect(() => { if (data && !touched) setF(data); }, [data]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -29,7 +31,7 @@ export function Settings() {
     <Page title="Settings">
       <ErrorText>{error}</ErrorText>
       <div className="bill-grid">
-        <form className="stack" onSubmit={save}>
+        <form className="stack" onSubmit={save} onChange={() => setTouched(true)}>
           {GROUPS.map(([title, fields]) => (
             <section key={title} className="card form-grid">
               <h2>{title}</h2>

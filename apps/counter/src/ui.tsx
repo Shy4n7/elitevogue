@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, isQueued, type Customer, type Queued } from './api';
+import { api, getFast, isQueued, type Customer, type Queued } from './api';
 
 // Loads data and reloads on demand. Errors become a message, not a crash.
 export function useLoad<T>(path: string | null, deps: unknown[] = []) {
@@ -14,7 +14,22 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []) {
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
   }, [path]);
-  useEffect(load, [load, ...deps]);
+  // First open: show the saved copy straight away, then swap in live data. A reload after a save is always live.
+  useEffect(() => {
+    if (!path) return;
+    let current = true;
+    setLoading(true);
+    getFast<T>(path)
+      .then(r => {
+        if (!current) return;
+        setData(r.data);
+        setError('');
+        if (!r.cached) return setLoading(false);
+        return api<T>(path).then(d => { if (current) setData(d); }).catch(() => {}).finally(() => current && setLoading(false));
+      })
+      .catch(e => { if (current) { setError(e.message); setLoading(false); } });
+    return () => { current = false; };
+  }, [path, ...deps]);
   return { data, error, loading, reload: load, setData };
 }
 
@@ -88,19 +103,46 @@ export function Toaster() {
 }
 
 // Find a customer by the last digits of their phone or by name, or add a new one.
+// Best match first: name starting with what was typed, then a word in the name, then anywhere, then phone digits.
+// Ties keep the list's own order (most recent visit first).
+export function matchCustomers(list: Customer[], q: string): Customer[] {
+  const term = q.trim().toLowerCase();
+  if (!term) return list;
+  const digits = term.replace(/\D/g, '');
+  const rank = (c: Customer) => {
+    const name = c.name.toLowerCase();
+    if (name.startsWith(term)) return 0;
+    if (name.split(/\s+/).some(w => w.startsWith(term))) return 1;
+    if (name.includes(term)) return 2;
+    if (digits.length >= 2 && c.phone.endsWith(digits)) return 3;
+    if (digits.length >= 2 && c.phone.includes(digits)) return 4;
+    return -1;
+  };
+  return list.map(c => [rank(c), c] as const).filter(([r]) => r >= 0).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+}
+
+// Up and down arrows move through a list, Enter picks. The highlight goes back to the top when the list changes.
+export function useListKeys<T>(items: T[], onPick: (item: T) => void) {
+  const [active, setActive] = useState(0);
+  useEffect(() => setActive(0), [items.length, items[0]]);
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(i => Math.min(i + 1, items.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter' && items[active]) { e.preventDefault(); onPick(items[active]); }
+  }
+  return { active, setActive, onKeyDown };
+}
+
 export function CustomerPicker({ value, onChange }: { value: Customer | null; onChange: (c: Customer | null) => void }) {
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<Customer[]>([]);
+  const [open, setOpen] = useState(false);
+  const everyone = useLoad<Customer[]>('/customers?all=1').data ?? [];
+  const results = matchCustomers(everyone, q).slice(0, 8);
+  const keys = useListKeys(results, onChange);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', gender: '', whatsapp_opt_in: true });
   const [error, setError] = useState('');
   const submit = useSubmitOnce();
-
-  useEffect(() => {
-    if (q.trim().length < 2) return setResults([]);
-    const t = window.setTimeout(() => api<Customer[]>(`/customers?q=${encodeURIComponent(q.trim())}`).then(setResults).catch(() => setResults([])), 200);
-    return () => window.clearTimeout(t);
-  }, [q]);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -152,15 +194,22 @@ export function CustomerPicker({ value, onChange }: { value: Customer | null; on
 
   return (
     <div className="customer-search">
-      <input className="search" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Type the last 4 digits of the phone, or the name" aria-label="Find customer" />
-      {results.length > 0 && (
-        <ul className="results">
-          {results.slice(0, 8).map(c => (
-            <li key={c.id}>
-              <button onClick={() => onChange(c)}>
+      <input
+        className="search" autoFocus value={q} placeholder="Type the name or the last 4 digits of the phone" aria-label="Find customer"
+        role="combobox" aria-expanded={open && results.length > 0} aria-controls="customer-results" aria-autocomplete="list"
+        aria-activedescendant={open && results[keys.active] ? `customer-${results[keys.active].id}` : undefined}
+        onChange={e => { setQ(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onKeyDown={e => { if (e.key === 'Escape') return setOpen(false); setOpen(true); keys.onKeyDown(e); }}
+      />
+      {open && results.length > 0 && (
+        <ul className="results" id="customer-results" role="listbox">
+          {results.map((c, i) => (
+            <li key={c.id} id={`customer-${c.id}`} role="option" aria-selected={i === keys.active}>
+              <button tabIndex={-1} className={i === keys.active ? 'on' : ''} onMouseDown={e => e.preventDefault()} onMouseEnter={() => keys.setActive(i)} onClick={() => onChange(c)}>
                 <strong>{c.name}</strong>
                 <span>{c.phone}</span>
-                <span className="muted">{c.visits ? `${c.visits} visits` : 'New'}</span>
+                <span className="muted">{c.visits ? `${c.visits} visit${c.visits === 1 ? '' : 's'}` : 'New'}</span>
               </button>
             </li>
           ))}

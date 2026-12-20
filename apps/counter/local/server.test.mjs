@@ -114,6 +114,34 @@ test('a double click offline queues one change, and a change still being saved i
   }
 });
 
+test('a screen gets the saved copy at once when it asks, then live data', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-'));
+  const api = fakeApi();
+  const apiUrl = await listen(api.server);
+  const counter = createCounter({ api: apiUrl, key: 'k1', distDir: dataDir, dataDir, timeoutMs: 2000 });
+  const base = await listen(counter.server);
+  const get = headers => fetch(`${base}/api/today`, { headers });
+  try {
+    api.state.reply = () => [200, { v: 1 }];
+    let r = await get({ 'X-Cache-First': '1' });
+    assert.equal(r.headers.get('x-cached-at'), null, 'nothing saved yet, so it is live');
+    assert.deepEqual(await r.json(), { v: 1 });
+
+    api.state.reply = () => [200, { v: 2 }];
+    const seen = api.state.seen.length;
+    r = await get({ 'X-Cache-First': '1' });
+    assert.ok(r.headers.get('x-cached-at'));
+    assert.deepEqual(await r.json(), { v: 1 });
+    assert.equal(api.state.seen.length, seen, 'the saved copy does not wait for the internet');
+
+    r = await get({});
+    assert.deepEqual(await r.json(), { v: 2 });
+  } finally {
+    counter.server.close();
+    api.server.close();
+  }
+});
+
 test('static files cannot escape the app folder', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counter-dist-'));
   fs.writeFileSync(path.join(dir, 'index.html'), 'APP');
