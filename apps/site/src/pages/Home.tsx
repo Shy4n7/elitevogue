@@ -146,6 +146,22 @@ export function Home() {
           </section>
         )}
 
+        <section className="reviews" aria-labelledby="reviews-title">
+          <h2 id="reviews-title">Reviews from Google Maps</h2>
+          <div className="review-strip">
+            {REVIEWS.length > 0
+              ? REVIEWS.map(r => <Review key={r.name} {...r} />)
+              : [1, 2, 3].map(n => (
+                <figure key={n} className="review placeholder">
+                  <p className="stars" aria-hidden="true">★★★★★</p>
+                  <blockquote>Review slot {n}: a real Google review goes here.</blockquote>
+                  <figcaption>Placeholder</figcaption>
+                </figure>
+              ))}
+          </div>
+          {info && <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Read more reviews on Google Maps</a>}
+        </section>
+
         <section className="visit" aria-labelledby="visit-title">
           <h2 id="visit-title">Visit us</h2>
           {info && (
@@ -168,22 +184,6 @@ export function Home() {
             </div>
           )}
           <p className="book-again">{chosen.length ? <Link to="/book" className="btn btn-gold">Book a visit</Link> : <a href="#menu" className="btn btn-gold">Pick services to book</a>}</p>
-        </section>
-
-        <section className="reviews" aria-labelledby="reviews-title">
-          <h2 id="reviews-title">Reviews from Google Maps</h2>
-          <div className="review-strip">
-            {REVIEWS.length > 0
-              ? REVIEWS.map(r => <Review key={r.name} {...r} />)
-              : [1, 2, 3].map(n => (
-                <figure key={n} className="review placeholder">
-                  <p className="stars" aria-hidden="true">★★★★★</p>
-                  <blockquote>Review slot {n}: a real Google review goes here.</blockquote>
-                  <figcaption>Placeholder</figcaption>
-                </figure>
-              ))}
-          </div>
-          {info && <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Read more reviews on Google Maps</a>}
         </section>
       </main>
       <Footer />
