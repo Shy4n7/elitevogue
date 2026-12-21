@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, mediaUrl, logoUrl, priceLabel, rupees, time12, longDate, type Stylist } from '../api';
+import { api, mediaUrl, initials, logoUrl, priceLabel, rupees, time12, longDate, type Stylist } from '../api';
 import { useSelection } from '../selection';
+import { GALLERY, REVIEWS } from '../content';
 import { Header, Footer, BasketBar } from '../parts';
 
 type Filter = 'All' | 'Men' | 'Women';
@@ -13,6 +14,8 @@ export function Home() {
   const [filter, setFilter] = useState<Filter>('All');
   // The price list is one card per service type; tapping a card opens its services.
   const [open, setOpen] = useState<string | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const slide = (dir: number) => strip.current?.scrollBy({ left: dir * strip.current.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 
   useEffect(() => {
     api<Stylist[]>('/staff').then(setStylists).catch(() => setStylists([]));
@@ -62,6 +65,29 @@ export function Home() {
           <img className="hero-logo" src={logoUrl} alt="Elite Vogue Salon logo" width={420} height={420} />
         </section>
 
+
+        <section className="reviews" aria-labelledby="reviews-title">
+          <h2 id="reviews-title">What clients say on Google</h2>
+          <div className="review-strip">
+            {REVIEWS.length > 0
+              ? REVIEWS.map(r => (
+                <figure key={r.name} className="review">
+                  <p className="stars" aria-label={`${r.stars} out of 5 stars`}>{'★'.repeat(r.stars)}</p>
+                  <blockquote>{r.text}</blockquote>
+                  <figcaption>{r.name}, on Google</figcaption>
+                </figure>
+              ))
+              : [1, 2, 3].map(n => (
+                <figure key={n} className="review placeholder">
+                  <p className="stars" aria-hidden="true">★★★★★</p>
+                  <blockquote>Review slot {n}: a real Google review goes here.</blockquote>
+                  <figcaption>Placeholder</figcaption>
+                </figure>
+              ))}
+          </div>
+          {info && <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Read all reviews on Google</a>}
+        </section>
+
         <section className="menu" id="menu" aria-labelledby="menu-title">
           <div className="menu-head">
             <h2 id="menu-title">Price list</h2>
@@ -92,6 +118,26 @@ export function Home() {
           </div>
         </section>
 
+
+        <section className="gallery" aria-labelledby="gallery-title">
+          <div className="gallery-head">
+            <h2 id="gallery-title">Our work</h2>
+            <div className="gallery-nav">
+              <button className="chip" aria-label="Previous photo" onClick={() => slide(-1)}>‹</button>
+              <button className="chip" aria-label="Next photo" onClick={() => slide(1)}>›</button>
+            </div>
+          </div>
+          <div className="gallery-strip" ref={strip} tabIndex={0} aria-label="Photos of our work, swipe to see more"
+            onKeyDown={e => { if (e.key === 'ArrowRight') slide(1); if (e.key === 'ArrowLeft') slide(-1); }}>
+            {GALLERY.map(g => (
+              <figure key={g.label} className={`shot${g.src ? '' : ' placeholder'}`}>
+                {g.src ? <img src={`${import.meta.env.BASE_URL}${g.src}`} alt={g.label} loading="lazy" /> : <span>Photo coming soon</span>}
+                <figcaption>{g.label}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
         {stylists.length > 0 && (
           <section className="team" aria-labelledby="team-title">
             <h2 id="team-title">Our stylists</h2>
@@ -99,7 +145,7 @@ export function Home() {
             <ul className="team-grid">
               {stylists.map(s => (
                 <li key={s.id}>
-                  {mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt={`Photo of ${s.name}`} loading="lazy" width={200} height={200} /> : <span className="initials" aria-hidden="true">{s.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}</span>}
+                  {mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt={`Photo of ${s.name}`} loading="lazy" width={200} height={200} /> : <span className="initials" aria-hidden="true">{initials(s.name)}</span>}
                   <strong>{s.name}</strong>
                   {s.role && <span>{s.role}</span>}
                 </li>

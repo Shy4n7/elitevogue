@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, mediaUrl, priceLabel, time12, type Stylist } from '../api';
+import { api, mediaUrl, initials, priceLabel, time12, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
 
@@ -47,7 +47,7 @@ export function Stylists() {
         <div className="people" role="radiogroup" aria-label="Stylist">
           {stylists.map(s => (
             <button key={s.id} role="radio" aria-checked={chosen === s.id} className={`person${chosen === s.id ? ' on' : ''}`} onClick={() => setChosen(s.id)}>
-              {mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt="" width={84} height={84} /> : <span className="initials" aria-hidden="true">{s.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}</span>}
+              {mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt="" width={84} height={84} /> : <span className="initials" aria-hidden="true">{initials(s.name)}</span>}
               <strong>{s.name}</strong>
               {s.role && <small>{s.role}</small>}
               <span className="free">{next[s.id] ?? 'Checking...'}</span>

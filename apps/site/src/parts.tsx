@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { rupees, logoUrl } from './api';
+
 import { useSelection } from './selection';
 
 // Preview only: switch between the five booking styles being compared.
@@ -42,13 +43,35 @@ export function Header() {
   );
 }
 
+// Stays on screen while scrolling, above the services bar when that shows.
+export function WhatsAppButton() {
+  const { info, chosen } = useSelection();
+  const { pathname } = useLocation();
+  // Hidden on the chat page, where the chat itself is the way to book.
+  if (!info?.whatsapp || pathname === '/chat') return null;
+  const raised = chosen.length > 0 && !pathname.startsWith('/book');
+  const text = encodeURIComponent('Hi Elite Vogue, I would like to book a visit.');
+  return (
+    <a className={`wa-float${raised ? ' raised' : ''}`} href={`https://wa.me/91${info.whatsapp.replace(/\s/g, '')}?text=${text}`} target="_blank" rel="noreferrer" aria-label={`Chat with Elite Vogue on WhatsApp, ${info.whatsapp}`}>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z" />
+        <path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1.2-1.4-1.8-1-.9.8c-1-.4-1.9-1.3-2.3-2.3l.8-.9-1-1.8z" />
+      </svg>
+      <span>WhatsApp</span>
+    </a>
+  );
+}
+
 export function Footer() {
   const { info } = useSelection();
   return (
+    <>
+    <WhatsAppButton />
     <footer className="site-footer">
       <p>{info?.shop_name ?? 'Elite Vogue Unisex Salon'}</p>
       <p className="muted">{info?.address}</p>
     </footer>
+    </>
   );
 }
 

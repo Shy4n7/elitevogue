@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { api, mediaUrl, priceLabel, rupees, time12, dayParts, type Stylist } from '../api';
+import { api, mediaUrl, initials, priceLabel, rupees, time12, dayParts, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
 
@@ -172,4 +172,3 @@ export function Book() {
   );
 }
 
-const initials = (n: string) => n.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();

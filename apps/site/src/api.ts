@@ -14,7 +14,9 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-export const mediaUrl = (key?: string | null) => (key && !DEMO ? `${BASE}/media/${key}` : '');
+// Stylists without a real photo (none yet, or the seeded demo pictures) show their initials instead.
+export const mediaUrl = (key?: string | null) => (key && !DEMO && !key.startsWith('demo/') ? `${BASE}/media/${key}` : '');
+export const initials = (name: string) => name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 export const logoUrl = `${import.meta.env.BASE_URL}logo.webp`;
 
 export type Service = { id: number; category: string; name: string; for_whom: 'Men' | 'Women' | 'All'; price: number; price_type: 'Fixed' | 'From'; duration_min: number };

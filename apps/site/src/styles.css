@@ -16,6 +16,33 @@
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+/* Reviews */
+.reviews, .gallery { max-width: 1160px; margin: 0 auto; padding: 40px clamp(16px, 4vw, 48px); border-top: 1px solid var(--rule); }
+.review-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; margin-bottom: 16px; scrollbar-width: none; }
+.review { margin: 0; padding: 18px; border: 1px solid var(--rule); border-radius: 14px; background: var(--slate-2); scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; }
+.review .stars { margin: 0; color: var(--gold-2); letter-spacing: 2px; }
+.review blockquote { margin: 0; flex: 1; }
+.review figcaption { color: var(--muted); font-size: 0.88rem; }
+.review.placeholder { border-style: dashed; }
+.review.placeholder blockquote, .review.placeholder .stars { color: var(--muted); }
+
+/* Gallery: swipe strip */
+.gallery-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gallery-nav { display: flex; gap: 8px; }
+.gallery-nav .chip { width: 44px; padding: 0; font-size: 1.3rem; }
+.gallery-strip { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; scrollbar-width: none; }
+.gallery-strip:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 4px; }
+.shot { flex: 0 0 min(72%, 300px); min-width: 0; margin: 0; scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; }
+.shot img, .shot > span { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 14px; border: 1px solid var(--rule); }
+.shot.placeholder > span { display: grid; place-items: center; background: var(--slate-2); border-style: dashed; color: var(--muted); font-size: 0.9rem; }
+.shot figcaption { color: var(--cream); font-size: 0.95rem; }
+
+/* WhatsApp button */
+.wa-float { position: fixed; right: 16px; bottom: 16px; z-index: 21; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px 0 14px; border-radius: 24px; background: var(--slate-3); border: 1px solid var(--gold); color: var(--gold-2); text-decoration: none; font: 600 0.95rem var(--body); box-shadow: 0 8px 24px rgba(0,0,0,0.4); transition: bottom 0.3s ease, transform 0.12s ease; animation: fadeUp 0.4s ease 0.6s both; }
+.wa-float:hover { color: var(--cream); }
+.wa-float:active { transform: scale(0.96); }
+.wa-float.raised { bottom: 96px; }
+
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 body {
