@@ -2,11 +2,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, mediaUrl, initials, logoUrl, priceLabel, rupees, time12, longDate, type Stylist } from '../api';
 import { useSelection } from '../selection';
-import { GALLERY, REVIEWS } from '../content';
+import { GALLERY, REVIEWS, RATING } from '../content';
 import { Header, Footer, BasketBar } from '../parts';
 
 type Filter = 'All' | 'Men' | 'Women';
 
+// Long reviews show their first few lines with a Read more toggle; the text itself is never cut or changed.
+function Review({ name, text, stars }: { name: string; text: string; stars: number }) {
+  const [more, setMore] = useState(false);
+  const long = text.length > 220;
+  return (
+    <figure className="review">
+      <p className="stars" aria-label={`${stars} out of 5 stars`}>{'★'.repeat(stars)}</p>
+      <blockquote className={long && !more ? 'clamped' : undefined}>{text}</blockquote>
+      {long && <button className="more" aria-expanded={more} onClick={() => setMore(m => !m)}>{more ? 'Show less' : 'Read more'}</button>}
+      <figcaption>{name}, on Google</figcaption>
+    </figure>
+  );
+}
 
 export function Home() {
   const { services, info, picked, toggle, chosen } = useSelection();
@@ -68,15 +81,10 @@ export function Home() {
 
         <section className="reviews" aria-labelledby="reviews-title">
           <h2 id="reviews-title">What clients say on Google</h2>
+          {REVIEWS.length > 0 && <p className="rating"><span className="stars" aria-hidden="true">★★★★★</span> {RATING.score} from {RATING.count} Google reviews</p>}
           <div className="review-strip">
             {REVIEWS.length > 0
-              ? REVIEWS.map(r => (
-                <figure key={r.name} className="review">
-                  <p className="stars" aria-label={`${r.stars} out of 5 stars`}>{'★'.repeat(r.stars)}</p>
-                  <blockquote>{r.text}</blockquote>
-                  <figcaption>{r.name}, on Google</figcaption>
-                </figure>
-              ))
+              ? REVIEWS.map(r => <Review key={r.name} {...r} />)
               : [1, 2, 3].map(n => (
                 <figure key={n} className="review placeholder">
                   <p className="stars" aria-hidden="true">★★★★★</p>

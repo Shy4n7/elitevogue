@@ -24,6 +24,10 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .review blockquote { margin: 0; flex: 1; }
 .review figcaption { color: var(--muted); font-size: 0.88rem; }
 .review.placeholder { border-style: dashed; }
+.review blockquote.clamped { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; flex: 0 1 auto; }
+.review .more { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--gold-2); font: inherit; font-size: 0.9rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.reviews .rating { margin: -4px 0 16px; color: var(--muted); }
+.reviews .rating .stars { color: var(--gold-2); letter-spacing: 2px; }
 .review.placeholder blockquote, .review.placeholder .stars { color: var(--muted); }
 
 /* Gallery: swipe strip */
