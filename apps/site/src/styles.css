@@ -284,3 +284,45 @@ p { margin: 0 0 1em; }
 .cat-head strong { font: 400 1.15rem var(--display); color: var(--gold-2); }
 .cat-head span { color: var(--muted); font-size: 0.88rem; }
 .cat-card ul { list-style: none; margin: 0; padding: 0 10px 10px; }
+
+/* Motion: soft and short. Everything here is switched off for people who ask for less motion. */
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes settle { 0% { opacity: 0; transform: scale(0.92); } 60% { opacity: 1; transform: scale(1.01); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes introOut { to { opacity: 0; visibility: hidden; } }
+@keyframes slideUp { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+.intro { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--slate); animation: introOut 0.45s ease 1.05s forwards; }
+.intro img { border-radius: 50%; box-shadow: 0 0 0 1px var(--gold); animation: settle 0.9s cubic-bezier(.2,.7,.2,1) both; }
+.intro span { font: 1.4rem var(--display); color: var(--gold-2); letter-spacing: 0.08em; animation: fadeIn 0.6s ease 0.35s both; }
+
+.view { animation: fadeIn 0.35s ease both; }
+.hero-text > * { animation: fadeUp 0.6s cubic-bezier(.2,.7,.2,1) both; }
+.hero-text > *:nth-child(2) { animation-delay: 0.08s; }
+.hero-text > *:nth-child(3) { animation-delay: 0.16s; }
+.hero-text > *:nth-child(4) { animation-delay: 0.24s; }
+.hero-text > *:nth-child(5) { animation-delay: 0.32s; }
+.hero-logo { animation: settle 0.9s cubic-bezier(.2,.7,.2,1) 0.1s both; }
+.cat-card { animation: fadeUp 0.45s ease both; }
+.cat-card:nth-child(2) { animation-delay: 0.04s; } .cat-card:nth-child(3) { animation-delay: 0.08s; } .cat-card:nth-child(4) { animation-delay: 0.12s; }
+.cat-card:nth-child(5) { animation-delay: 0.16s; } .cat-card:nth-child(n+6) { animation-delay: 0.2s; }
+.cat-card ul { animation: fadeUp 0.3s ease both; }
+.cat-card { transition: border-color 0.25s ease, background-color 0.25s ease; }
+.bubble { animation: fadeUp 0.3s ease both; }
+.occasion, .person, .card { transition: border-color 0.25s ease, background-color 0.25s ease, transform 0.15s ease; }
+.card.accent { animation: fadeUp 0.35s ease both; }
+.basket { animation: slideUp 0.35s cubic-bezier(.2,.7,.2,1) both; }
+
+/* Press feedback: a small, quick give when tapped */
+.btn, .chip, .cat-head, .occasion, .person, .slots3 button, .time, .day, .menu-row, .stylist, .segmented button, .concepts a {
+  transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+.btn:active, .chip:active, .occasion:active, .person:active, .slots3 button:active, .time:active, .day:active, .stylist:active, .segmented button:active { transform: scale(0.96); }
+.cat-head:active, .menu-row:active { transform: scale(0.985); }
+.menu-row .tick { transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease; }
+.menu-row.picked .tick { transform: scale(1.08); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .intro { display: none; }
+}
