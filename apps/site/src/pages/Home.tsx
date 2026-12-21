@@ -79,6 +79,25 @@ export function Home() {
         </section>
 
 
+        <section className="gallery" aria-labelledby="gallery-title">
+          <div className="gallery-head">
+            <h2 id="gallery-title">Our work</h2>
+            <div className="gallery-nav">
+              <button className="chip" aria-label="Previous photo" onClick={() => slide(-1)}>‹</button>
+              <button className="chip" aria-label="Next photo" onClick={() => slide(1)}>›</button>
+            </div>
+          </div>
+          <div className="gallery-strip" ref={strip} tabIndex={0} aria-label="Photos of our work, swipe to see more"
+            onKeyDown={e => { if (e.key === 'ArrowRight') slide(1); if (e.key === 'ArrowLeft') slide(-1); }}>
+            {GALLERY.map(g => (
+              <figure key={g.label} className={`shot${g.src ? '' : ' placeholder'}`}>
+                {g.src ? <img src={`${import.meta.env.BASE_URL}${g.src}`} alt={g.label} loading="lazy" /> : <span>Photo coming soon</span>}
+                <figcaption>{g.label}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
         <section className="menu" id="menu" aria-labelledby="menu-title">
           <div className="menu-head">
             <h2 id="menu-title">Price list</h2>
@@ -110,24 +129,6 @@ export function Home() {
         </section>
 
 
-        <section className="gallery" aria-labelledby="gallery-title">
-          <div className="gallery-head">
-            <h2 id="gallery-title">Our work</h2>
-            <div className="gallery-nav">
-              <button className="chip" aria-label="Previous photo" onClick={() => slide(-1)}>‹</button>
-              <button className="chip" aria-label="Next photo" onClick={() => slide(1)}>›</button>
-            </div>
-          </div>
-          <div className="gallery-strip" ref={strip} tabIndex={0} aria-label="Photos of our work, swipe to see more"
-            onKeyDown={e => { if (e.key === 'ArrowRight') slide(1); if (e.key === 'ArrowLeft') slide(-1); }}>
-            {GALLERY.map(g => (
-              <figure key={g.label} className={`shot${g.src ? '' : ' placeholder'}`}>
-                {g.src ? <img src={`${import.meta.env.BASE_URL}${g.src}`} alt={g.label} loading="lazy" /> : <span>Photo coming soon</span>}
-                <figcaption>{g.label}</figcaption>
-              </figure>
-            ))}
-          </div>
-        </section>
 
         {stylists.length > 0 && (
           <section className="team" aria-labelledby="team-title">
