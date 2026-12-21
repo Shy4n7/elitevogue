@@ -1,13 +1,13 @@
-/* Elite Vogue: slate marble and gold, taken from the salon's own menu book. */
+/* Elite Vogue: soft black and champagne. Flat colours, gold only on small details. */
 :root {
-  --slate: #1b1f28;
-  --slate-2: #232834;
-  --slate-3: #2d3340;
-  --rule: #3b4252;
-  --gold: #c9a54c;
-  --gold-2: #e2c886;
-  --cream: #efe7d4;
-  --muted: #a39b88;
+  --slate: #161616;
+  --slate-2: #1f1f1f;
+  --slate-3: #2a2721;
+  --rule: #34322e;
+  --gold: #d8c7a3;
+  --gold-2: #d8c7a3;
+  --cream: #ede9e1;
+  --muted: #a8a399;
   --danger: #e07b69;
   --display: 'Marcellus', 'Trajan Pro', Georgia, serif;
   --body: 'Manrope', system-ui, sans-serif;
@@ -41,12 +41,12 @@ p { margin: 0 0 1em; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 46px; padding: 0 22px; border-radius: 2px;
+  min-height: 46px; padding: 0 22px; border-radius: 24px;
   font: 600 0.95rem var(--body); text-decoration: none; cursor: pointer;
   border: 1px solid var(--gold);
 }
 .btn-gold { background: var(--gold); color: var(--slate); }
-.btn-gold:hover { background: var(--gold-2); color: var(--slate); }
+.btn-gold:hover { background: #e6dac0; color: var(--slate); }
 .btn-gold:disabled { background: var(--slate-3); border-color: var(--rule); color: var(--muted); cursor: not-allowed; }
 .btn-line { background: transparent; color: var(--gold-2); }
 .btn-line:hover { background: var(--slate-2); }
@@ -60,7 +60,7 @@ p { margin: 0 0 1em; }
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px clamp(16px, 4vw, 48px);
-  background: rgba(27, 31, 40, 0.94); backdrop-filter: blur(6px);
+  background: rgba(22, 22, 22, 0.95); backdrop-filter: blur(6px);
   border-bottom: 1px solid var(--rule);
 }
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--cream); font: 1.35rem var(--display); }
@@ -225,3 +225,53 @@ p { margin: 0 0 1em; }
 
 .book h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); }
 .book .btn + p, .confirm-row + p { margin-top: 24px; }
+
+/* Preview switch between the five booking styles (test branch only) */
+.concepts { display: flex; gap: 6px; overflow-x: auto; padding: 8px clamp(12px, 4vw, 48px); background: var(--slate-2); border-bottom: 1px solid var(--rule); scrollbar-width: none; }
+.concepts span { flex: none; align-self: center; color: var(--muted); font-size: 0.8rem; margin-right: 4px; }
+.concepts a { flex: none; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 16px; color: var(--cream); text-decoration: none; font-size: 0.85rem; }
+.concepts a.on { border-color: var(--gold); color: var(--gold-2); }
+
+/* Shared */
+.page { max-width: 720px; margin: 0 auto; padding: 32px clamp(16px, 4vw, 32px) 96px; }
+.page h1 { font-size: clamp(2rem, 6vw, 2.8rem); }
+.lede { color: var(--muted); }
+.chip { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--rule); background: var(--slate-2); color: var(--cream); font: 600 0.92rem var(--body); cursor: pointer; }
+.chip:hover { border-color: var(--gold); }
+.chip.on { border-color: var(--gold); color: var(--gold-2); background: var(--slate-3); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.card { padding: 18px; border: 1px solid var(--rule); border-radius: 14px; background: var(--slate-2); }
+.card.accent { border-color: var(--gold); }
+.row { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; }
+.row .leader { min-width: 16px; }
+
+/* Book on chat */
+.chat { display: flex; flex-direction: column; gap: 10px; margin: 20px 0; }
+.bubble { max-width: 82%; padding: 11px 14px; font-size: 0.98rem; line-height: 1.45; }
+.bubble.bot { align-self: flex-start; background: var(--slate-2); border: 1px solid var(--rule); border-radius: 4px 16px 16px 16px; }
+.bubble.me { align-self: flex-end; background: var(--slate-3); border: 1px solid #4a4436; border-radius: 16px 4px 16px 16px; color: var(--gold-2); font-weight: 600; }
+.composer { position: sticky; bottom: 0; padding: 12px 0 16px; background: var(--slate); border-top: 1px solid var(--rule); display: grid; gap: 10px; }
+.composer form { display: grid; gap: 10px; }
+.composer input { min-height: 48px; padding: 0 14px; background: var(--slate-2); color: var(--cream); border: 1px solid var(--rule); border-radius: 12px; font: 1rem var(--body); }
+
+/* Occasion first */
+.occasions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0 20px; }
+.occasion { min-height: 80px; padding: 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--slate-2); color: var(--cream); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; }
+.occasion strong { font: 1.1rem var(--display); color: var(--gold-2); font-weight: 400; }
+.occasion span { color: var(--muted); font-size: 0.85rem; }
+.occasion.on { border-color: var(--gold); background: var(--slate-3); }
+
+/* Stylist first */
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 16px 0 24px; }
+.person { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 10px; border: 1px solid var(--rule); border-radius: 14px; background: var(--slate-2); color: var(--cream); cursor: pointer; font: inherit; }
+.person.on { border-color: var(--gold); background: var(--slate-3); }
+.person img, .initials { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; }
+.initials { display: grid; place-items: center; border: 1px solid var(--gold); color: var(--gold-2); font: 1.6rem var(--display); }
+.person small { color: var(--muted); }
+.free { color: var(--gold-2); font-size: 0.85rem; font-weight: 600; }
+
+/* One-tap re-book */
+.slots3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
+.slots3 button { min-height: 60px; padding: 8px 4px; border: 1px solid var(--rule); border-radius: 12px; background: var(--slate-2); color: var(--cream); font: 600 0.9rem/1.3 var(--body); cursor: pointer; }
+.slots3 button.on { border-color: var(--gold); color: var(--gold-2); background: var(--slate-3); }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

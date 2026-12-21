@@ -8,6 +8,7 @@ type Ctx = {
   picked: number[];
   toggle: (id: number) => void;
   clear: () => void;
+  replace: (ids: number[]) => void;
 };
 
 const SelectionContext = createContext<Ctx | null>(null);
@@ -41,8 +42,9 @@ export function SelectionProvider({ children }: { children: ReactNode }) {
 
   const toggle = (id: number) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
   const clear = () => setPicked([]);
+  const replace = (ids: number[]) => setPicked(ids);
 
-  return <SelectionContext.Provider value={{ services, info, picked, toggle, clear }}>{children}</SelectionContext.Provider>;
+  return <SelectionContext.Provider value={{ services, info, picked, toggle, clear, replace }}>{children}</SelectionContext.Provider>;
 }
 
 export function useSelection() {

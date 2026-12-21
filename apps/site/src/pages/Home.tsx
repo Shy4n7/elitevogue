@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, mediaUrl, priceLabel, time12, longDate, type Stylist } from '../api';
+import { api, mediaUrl, logoUrl, priceLabel, time12, longDate, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer, BasketBar } from '../parts';
 
@@ -39,7 +39,7 @@ export function Home() {
             </div>
             {info && <p className="hero-hours">Open every day, {time12(info.open)} to {time12(info.close)}</p>}
           </div>
-          <img className="hero-logo" src="/logo.webp" alt="Elite Vogue Salon logo" width={420} height={420} />
+          <img className="hero-logo" src={logoUrl} alt="Elite Vogue Salon logo" width={420} height={420} />
         </section>
 
         <section className="menu" id="menu" aria-labelledby="menu-title">
@@ -95,7 +95,7 @@ export function Home() {
             <ul className="team-grid">
               {stylists.map(s => (
                 <li key={s.id}>
-                  <img src={mediaUrl(s.photo_key)} alt={`Photo of ${s.name}`} loading="lazy" width={200} height={200} />
+                  {mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt={`Photo of ${s.name}`} loading="lazy" width={200} height={200} /> : <span className="initials" aria-hidden="true">{s.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}</span>}
                   <strong>{s.name}</strong>
                   {s.role && <span>{s.role}</span>}
                 </li>
