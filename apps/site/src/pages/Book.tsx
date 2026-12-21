@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, mediaUrl, priceLabel, rupees, time12, dayParts, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
@@ -10,8 +10,9 @@ type SlotResult = { slots: { time: string; staff_ids: number[] }[]; duration: nu
 export function Book() {
   const { chosen, picked, toggle, total, hasFrom, clear } = useSelection();
   const navigate = useNavigate();
+  const { state } = useLocation() as { state?: { staff?: number } };
   const [stylists, setStylists] = useState<Stylist[]>([]);
-  const [staff, setStaff] = useState<number | 'any'>('any');
+  const [staff, setStaff] = useState<number | 'any'>(state?.staff ?? 'any');
   const [days, setDays] = useState<Day[]>([]);
   const [date, setDate] = useState<string>('');
   const [slots, setSlots] = useState<SlotResult | null>(null);
@@ -107,7 +108,7 @@ export function Book() {
               </button>
               {stylists.map(s => (
                 <button key={s.id} role="radio" aria-checked={staff === s.id} className={`stylist${staff === s.id ? ' on' : ''}`} onClick={() => setStaff(s.id)}>
-                  <img src={mediaUrl(s.photo_key)} alt="" width={72} height={72} />
+                  {s.photo_key && mediaUrl(s.photo_key) ? <img src={mediaUrl(s.photo_key)} alt="" width={72} height={72} /> : <span className="stylist-any" aria-hidden="true">{initials(s.name)}</span>}
                   <strong>{s.name}</strong>
                   {s.role && <span>{s.role}</span>}
                 </button>
@@ -170,3 +171,5 @@ export function Book() {
     </>
   );
 }
+
+const initials = (n: string) => n.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();

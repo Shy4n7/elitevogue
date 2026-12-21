@@ -69,15 +69,51 @@ pub.post('/bookings', async c => {
     await run(db, 'UPDATE customers SET whatsapp_opt_in = 1, opt_in_at = ? WHERE id = ?', now, customer.id);
   }
 
-  const start = `${b.date}T${b.time}`;
+  return c.json(await insertAppointment(c.env, { customerId: customer.id, staffId, date: b.date, time: b.time, duration, rows }, c.req.header('origin')));
+});
+
+async function insertAppointment(env: Env, a: { customerId: number; staffId: number; date: string; time: string; duration: number; rows: { id: number; duration_min: number; price: number }[] }, origin?: string) {
+  const db = env.DB;
+  const start = `${a.date}T${a.time}`;
   const cancelToken = token();
   const appt = await run(db, `INSERT INTO appointments (customer_id, staff_id, start_at, end_at, status, channel, cancel_token, created_at) VALUES (?, ?, ?, ?, 'booked', 'website', ?, ?)`,
-    customer.id, staffId, start, addMinutes(start, duration), cancelToken, now);
+    a.customerId, a.staffId, start, addMinutes(start, a.duration), cancelToken, nowIst());
   const apptId = appt.meta.last_row_id as number;
-  for (const r of rows) await run(db, 'INSERT INTO appointment_items (appointment_id, service_id, duration_min, price) VALUES (?, ?, ?, ?)', apptId, r.id, r.duration_min, r.price);
+  for (const r of a.rows) await run(db, 'INSERT INTO appointment_items (appointment_id, service_id, duration_min, price) VALUES (?, ?, ?, ?)', apptId, r.id, r.duration_min, r.price);
+  await queueBookingMessages(env, apptId, origin);
+  return { id: apptId, cancel_token: cancelToken, start_at: start, staff_id: a.staffId };
+}
 
-  await queueBookingMessages(c.env, apptId, c.req.header('origin'));
-  return c.json({ id: apptId, cancel_token: cancelToken, start_at: start, staff_id: staffId });
+// One-tap re-book: a link carrying an earlier booking's token offers the same services with the same stylist.
+// The token already identifies the booking (it is the cancel link), so no phone number is asked for again.
+async function earlierVisit(db: D1Database, tok: string) {
+  const a = await one<any>(db,
+    `SELECT a.id, a.customer_id, a.staff_id AS stylist_id, a.start_at, s.name AS stylist, cu.name AS customer
+     FROM appointments a JOIN staff s ON s.id = a.staff_id JOIN customers cu ON cu.id = a.customer_id WHERE a.cancel_token = ?`, tok);
+  if (!a) throw new HttpError(404, 'This link has expired. Please book from the price list.');
+  a.services = await all(db, 'SELECT sv.id, sv.name, sv.price FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ? AND sv.active = 1', a.id);
+  return a;
+}
+
+pub.get('/again/:token', async c => {
+  const a = await earlierVisit(c.env.DB, c.req.param('token'));
+  return c.json({
+    customer: String(a.customer).split(' ')[0], stylist: a.stylist, stylist_id: a.stylist_id, start_at: a.start_at,
+    services: a.services, days_ago: Math.max(0, Math.round(minutesBetween(a.start_at, nowIst()) / 1440)),
+  });
+});
+
+pub.post('/again/:token', async c => {
+  const db = c.env.DB;
+  const b = await c.req.json<any>();
+  const a = await earlierVisit(db, c.req.param('token'));
+  if (!a.services.length) throw new HttpError(409, 'These services are no longer offered. Please book from the price list.');
+  if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Pick a date and time');
+  const serviceIds = a.services.map((s: { id: number }) => s.id);
+  const wantedStaff = b.staff_id && b.staff_id !== 'any' ? Number(b.staff_id) : undefined;
+  const { staffId, duration } = await pickStaffForSlot(db, { date: b.date, time: b.time, serviceIds, staffId: wantedStaff });
+  const { rows } = await serviceTotals(db, serviceIds);
+  return c.json(await insertAppointment(c.env, { customerId: a.customer_id, staffId, date: b.date, time: b.time, duration, rows }, c.req.header('origin')));
 });
 
 pub.get('/bookings/:token', async c => {

@@ -1,13 +1,35 @@
 import { Link, useLocation } from 'react-router-dom';
-import { rupees } from './api';
+import { rupees, logoUrl } from './api';
 import { useSelection } from './selection';
+
+// Preview only: switch between the five booking styles being compared.
+const CONCEPTS = [
+  { to: '/', label: 'Price list' },
+  { to: '/chat', label: 'Book on chat' },
+  { to: '/occasion', label: 'Occasion first' },
+  { to: '/stylists', label: 'Stylist first' },
+  { to: '/again/demo-last-visit', label: 'One-tap re-book' },
+];
+
+export function ConceptBar() {
+  const { pathname } = useLocation();
+  const on = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to.split('/').slice(0, 2).join('/')));
+  return (
+    <nav className="concepts" aria-label="Booking styles to compare">
+      <span>Preview:</span>
+      {CONCEPTS.map(c => <Link key={c.to} to={c.to} className={on(c.to) ? 'on' : ''}>{c.label}</Link>)}
+    </nav>
+  );
+}
 
 export function Header() {
   const { info, chosen } = useSelection();
   return (
+    <>
+    <ConceptBar />
     <header className="site-header">
       <Link to="/" className="brand" aria-label="Elite Vogue home">
-        <img src="/logo.webp" alt="" width={44} height={44} />
+        <img src={logoUrl} alt="" width={44} height={44} />
         <span>Elite Vogue</span>
       </Link>
       <nav>
@@ -16,6 +38,7 @@ export function Header() {
         {chosen.length ? <Link to="/book" className="btn btn-gold btn-small">Book</Link> : <a href="/#menu" className="btn btn-gold btn-small">Book</a>}
       </nav>
     </header>
+    </>
   );
 }
 
