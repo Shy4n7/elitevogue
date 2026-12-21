@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, mediaUrl, logoUrl, priceLabel, time12, longDate, type Stylist } from '../api';
+import { api, mediaUrl, logoUrl, priceLabel, rupees, time12, longDate, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer, BasketBar } from '../parts';
 
 type Filter = 'All' | 'Men' | 'Women';
 
+
 export function Home() {
   const { services, info, picked, toggle, chosen } = useSelection();
   const [stylists, setStylists] = useState<Stylist[]>([]);
   const [filter, setFilter] = useState<Filter>('All');
+  // The price list is one card per service type; tapping a card opens its services.
+  const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
     api<Stylist[]>('/staff').then(setStylists).catch(() => setStylists([]));
@@ -21,6 +24,23 @@ export function Home() {
     for (const s of visible) map.set(s.category, [...(map.get(s.category) ?? []), s]);
     return [...map.entries()];
   }, [services, filter]);
+
+  const row = (s: (typeof services)[number]) => {
+    const on = picked.includes(s.id);
+    return (
+      <li key={s.id}>
+        <button className={`menu-row${on ? ' picked' : ''}`} role="checkbox" aria-checked={on} onClick={() => toggle(s.id)}>
+          <span className="tick" aria-hidden="true" />
+          <span className="menu-name">
+            {s.name}
+            {s.for_whom !== 'All' && !`${s.category} ${s.name}`.toLowerCase().includes(s.for_whom.toLowerCase()) && <span className="for"> ({s.for_whom.toLowerCase()})</span>}
+          </span>
+          <span className="leader" aria-hidden="true" />
+          <span className="menu-price">{priceLabel(s)}</span>
+        </button>
+      </li>
+    );
+  };
 
   const closedSoon = info?.special_days.filter(d => d.closed).slice(0, 3) ?? [];
 
@@ -55,36 +75,20 @@ export function Home() {
             </div>
           </div>
 
-          <nav className="menu-index" aria-label="Menu sections">
-            {groups.map(([cat]) => (
-              <a key={cat} href={`#cat-${slug(cat)}`}>{cat}</a>
-            ))}
-          </nav>
-
-          <div className="menu-columns">
-            {groups.map(([cat, items]) => (
-              <section key={cat} className="menu-group" id={`cat-${slug(cat)}`}>
-                <h3>{cat}</h3>
-                <ul>
-                  {items.map(s => {
-                    const on = picked.includes(s.id);
-                    return (
-                      <li key={s.id}>
-                        <button className={`menu-row${on ? ' picked' : ''}`} role="checkbox" aria-checked={on} onClick={() => toggle(s.id)}>
-                          <span className="tick" aria-hidden="true" />
-                          <span className="menu-name">
-                            {s.name}
-                            {s.for_whom !== 'All' && !`${cat} ${s.name}`.toLowerCase().includes(s.for_whom.toLowerCase()) && <span className="for"> ({s.for_whom.toLowerCase()})</span>}
-                          </span>
-                          <span className="leader" aria-hidden="true" />
-                          <span className="menu-price">{priceLabel(s)}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
+          <div className="cat-cards">
+              {groups.map(([cat, items]) => {
+                const from = Math.min(...items.map(i => i.price));
+                const count = items.filter(i => picked.includes(i.id)).length;
+                return (
+                  <section key={cat} className={`cat-card${open === cat ? ' open' : ''}`}>
+                    <button className="cat-head" aria-expanded={open === cat} onClick={() => setOpen(open === cat ? null : cat)}>
+                      <strong>{cat}</strong>
+                      <span>{items.length} services · from {rupees(from)}{count ? ` · ${count} picked` : ''}</span>
+                    </button>
+                    {open === cat && <ul>{items.map(row)}</ul>}
+                  </section>
+                );
+              })}
           </div>
         </section>
 
