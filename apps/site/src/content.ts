@@ -26,6 +26,3 @@ export const REVIEWS: { name: string; text: string; stars: number }[] = [
     text: 'Best experience among all!thank you my hairstylish mrs.Raji kaw who done a very good job with professionalism and comfort!good atmosphere and ambience must try one!',
   },
 ];
-
-// Google rating shown above the reviews. Update when it changes.
-export const RATING = { score: 4.8, count: 70 };

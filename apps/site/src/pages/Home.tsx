@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, mediaUrl, initials, logoUrl, priceLabel, rupees, time12, longDate, type Stylist } from '../api';
 import { useSelection } from '../selection';
-import { GALLERY, REVIEWS, RATING } from '../content';
+import { GALLERY, REVIEWS } from '../content';
 import { Header, Footer, BasketBar } from '../parts';
 
 type Filter = 'All' | 'Men' | 'Women';
@@ -16,7 +16,7 @@ function Review({ name, text, stars }: { name: string; text: string; stars: numb
       <p className="stars" aria-label={`${stars} out of 5 stars`}>{'★'.repeat(stars)}</p>
       <blockquote className={long && !more ? 'clamped' : undefined}>{text}</blockquote>
       {long && <button className="more" aria-expanded={more} onClick={() => setMore(m => !m)}>{more ? 'Show less' : 'Read more'}</button>}
-      <figcaption>{name}, on Google</figcaption>
+      <figcaption>{name}, on Google Maps</figcaption>
     </figure>
   );
 }
@@ -78,23 +78,6 @@ export function Home() {
           <img className="hero-logo" src={logoUrl} alt="Elite Vogue Salon logo" width={420} height={420} />
         </section>
 
-
-        <section className="reviews" aria-labelledby="reviews-title">
-          <h2 id="reviews-title">What clients say on Google</h2>
-          {REVIEWS.length > 0 && <p className="rating"><span className="stars" aria-hidden="true">★★★★★</span> {RATING.score} from {RATING.count} Google reviews</p>}
-          <div className="review-strip">
-            {REVIEWS.length > 0
-              ? REVIEWS.map(r => <Review key={r.name} {...r} />)
-              : [1, 2, 3].map(n => (
-                <figure key={n} className="review placeholder">
-                  <p className="stars" aria-hidden="true">★★★★★</p>
-                  <blockquote>Review slot {n}: a real Google review goes here.</blockquote>
-                  <figcaption>Placeholder</figcaption>
-                </figure>
-              ))}
-          </div>
-          {info && <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Read all reviews on Google</a>}
-        </section>
 
         <section className="menu" id="menu" aria-labelledby="menu-title">
           <div className="menu-head">
@@ -184,6 +167,22 @@ export function Home() {
             </div>
           )}
           <p className="book-again">{chosen.length ? <Link to="/book" className="btn btn-gold">Book a visit</Link> : <a href="#menu" className="btn btn-gold">Pick services to book</a>}</p>
+        </section>
+
+        <section className="reviews" aria-labelledby="reviews-title">
+          <h2 id="reviews-title">Reviews from Google Maps</h2>
+          <div className="review-strip">
+            {REVIEWS.length > 0
+              ? REVIEWS.map(r => <Review key={r.name} {...r} />)
+              : [1, 2, 3].map(n => (
+                <figure key={n} className="review placeholder">
+                  <p className="stars" aria-hidden="true">★★★★★</p>
+                  <blockquote>Review slot {n}: a real Google review goes here.</blockquote>
+                  <figcaption>Placeholder</figcaption>
+                </figure>
+              ))}
+          </div>
+          {info && <a className="btn btn-line" href={info.maps_url} target="_blank" rel="noreferrer">Read more reviews on Google Maps</a>}
         </section>
       </main>
       <Footer />
