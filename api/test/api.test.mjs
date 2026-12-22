@@ -327,3 +327,62 @@ test('backup lists the tables and hands them over a page at a time', async () =>
   assert.equal((await call('GET', '/api/backup/idempotency')).status, 404);
   assert.equal((await call('GET', '/api/backup', undefined, {})).status, 401);
 });
+
+// ---------- The public booking form cannot be abused ----------
+// Each test books from its own made-up address, so the per-address limit in one does not touch another.
+const ip = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join('.')}`;
+const freeTimes = async (n, skip = 0) => {
+  const out = [];
+  for (const d of (await call('GET', '/api/public/days')).data.filter(x => x.open && x.date > istDate(0)).slice(skip)) {
+    const { slots } = (await call('GET', `/api/public/slots?date=${d.date}&services=1`)).data;
+    out.push(...slots.filter((_, i) => i % 3 === 0).map(s => ({ date: d.date, time: s.time })));
+    if (out.length >= n) return out.slice(0, n);
+  }
+  throw new Error('not enough free times');
+};
+const book = (body, address) => call('POST', '/api/public/bookings', { name: 'Web Visitor', service_ids: [1], staff_id: 'any', ...body }, { 'CF-Connecting-IP': address });
+
+test('booking with a known number does not reveal the name saved for it', async () => {
+  const p = phone();
+  await call('POST', '/api/customers', { phone: p, name: 'Priya Private' });
+  const [slot] = await freeTimes(1, 3);
+  const b = await book({ ...slot, phone: p }, ip());
+  assert.equal(b.status, 200, JSON.stringify(b.data));
+  const seen = (await call('GET', `/api/public/bookings/${b.data.cancel_token}`, null, {})).data;
+  assert.ok(seen.stylist, 'the booking itself still shows');
+  assert.ok(!JSON.stringify([b.data, seen]).includes('Priya'), JSON.stringify(seen));
+});
+
+test('booking on the website does not turn WhatsApp on for a customer who said no', async () => {
+  const p = phone();
+  const c = (await call('POST', '/api/customers', { phone: p, name: 'No Messages', whatsapp_opt_in: false })).data;
+  const [slot] = await freeTimes(1, 3);
+  assert.equal((await book({ ...slot, phone: p, whatsapp_opt_in: true }, ip())).status, 200);
+  assert.equal((await call('GET', `/api/customers/${c.id}`)).data.customer.whatsapp_opt_in, 0);
+});
+
+test('a new customer who agrees on the website still gets WhatsApp', async () => {
+  const p = phone();
+  const [slot] = await freeTimes(1, 3);
+  assert.equal((await book({ ...slot, phone: p, whatsapp_opt_in: true }, ip())).status, 200);
+  assert.equal((await call('GET', `/api/customers?q=${p}`)).data[0].whatsapp_opt_in, 1);
+});
+
+test('one number can hold three upcoming website bookings, even when sent all at once', async () => {
+  const p = phone();
+  const times = await freeTimes(6, 5);
+  const made = await Promise.all(times.map(t => book({ ...t, phone: p }, ip())));
+  assert.equal(made.filter(m => m.status === 200).length, 3, JSON.stringify(made.map(m => m.status)));
+  assert.ok(made.filter(m => m.status !== 200).every(m => m.status === 409 && /call/i.test(m.data.error)));
+  await call('POST', `/api/public/bookings/${made.find(m => m.status === 200).data.cancel_token}/cancel`, null, {});
+  const [again] = await freeTimes(1, 8);
+  assert.equal((await book({ ...again, phone: p }, ip())).status, 200, 'cancelling one frees a place');
+});
+
+test('many bookings a minute from one address are turned away', async () => {
+  const address = ip();
+  const tries = [];
+  for (let i = 0; i < 12; i++) tries.push((await book({ phone: phone(), date: '2020-01-01', time: '10:00' }, address)).status);
+  assert.ok(tries.includes(429), JSON.stringify(tries));
+  assert.notEqual(tries[0], 429);
+});

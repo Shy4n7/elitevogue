@@ -1,11 +1,26 @@
 // Routes the public booking website calls. No payment: customers pay at the salon.
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { all, one, run, getSettings, cleanPhone, token, HttpError, type Env } from './db';
 import { findSlots, pickStaffForSlot, serviceTotals } from './slots';
 import { queueMessage, cancelMessages, dispatchDue } from './messages';
+import { isHuman, turnstileOn } from './turnstile';
 import { nowIst, todayIst, addDays, addMinutes, isDate, isTime, pretty, minutesBetween } from './time';
 
 export const pub = new Hono<{ Bindings: Env }>();
+
+// Upcoming website bookings one mobile number can hold. The counter can add more.
+const MAX_OPEN_PER_PHONE = 3;
+
+// Stops scripts from filling the calendar: a limit per address, then the Turnstile check when its keys are set.
+async function guardBooking(c: Context<{ Bindings: Env }>, token: unknown) {
+  const ip = c.req.header('CF-Connecting-IP') ?? '';
+  if (c.env.BOOKING_LIMIT && !(await c.env.BOOKING_LIMIT.limit({ key: ip })).success) {
+    throw new HttpError(429, 'Too many tries. Please wait a minute and try again.');
+  }
+  if (turnstileOn(c.env) && !(await isHuman(c.env, token, ip))) {
+    throw new HttpError(403, 'We could not confirm you are a person. Please try again, or call the salon.');
+  }
+}
 
 pub.get('/info', async c => {
   const s = await getSettings(c.env.DB);
@@ -13,6 +28,7 @@ pub.get('/info', async c => {
   return c.json({
     shop_name: s.shop_name, shop_short: s.shop_short, address: s.address, phone: s.phone, whatsapp: s.whatsapp,
     maps_url: s.maps_url, open: s.open, close: s.close, booking_window_days: Number(s.booking_window_days), special_days: special,
+    turnstile_site_key: turnstileOn(c.env) ? c.env.TURNSTILE_SITE_KEY : null,
   });
 });
 
@@ -49,6 +65,7 @@ pub.get('/days', async c => {
 
 pub.post('/bookings', async c => {
   const b = await c.req.json<any>();
+  await guardBooking(c, b.turnstile_token);
   const db = c.env.DB;
   const name = String(b.name ?? '').trim();
   if (name.length < 2) throw new HttpError(400, 'Enter your name');
@@ -60,19 +77,19 @@ pub.post('/bookings', async c => {
   const { rows } = await serviceTotals(db, serviceIds);
   const now = nowIst();
 
-  let customer = await one<{ id: number; whatsapp_opt_in: number }>(db, 'SELECT id, whatsapp_opt_in FROM customers WHERE phone = ?', phone);
-  if (!customer) {
-    const res = await run(db, `INSERT INTO customers (phone, name, source, whatsapp_opt_in, opt_in_at, created_at) VALUES (?, ?, 'website', ?, ?, ?)`,
-      phone, name, b.whatsapp_opt_in ? 1 : 0, b.whatsapp_opt_in ? now : null, now);
-    customer = { id: res.meta.last_row_id as number, whatsapp_opt_in: b.whatsapp_opt_in ? 1 : 0 };
-  } else if (b.whatsapp_opt_in && !customer.whatsapp_opt_in) {
-    await run(db, 'UPDATE customers SET whatsapp_opt_in = 1, opt_in_at = ? WHERE id = ?', now, customer.id);
-  }
+  // Anyone can type any number here, so a customer we already have is not changed: WhatsApp for them is turned on at the counter.
+  await run(db, `INSERT INTO customers (phone, name, source, whatsapp_opt_in, opt_in_at, created_at) VALUES (?, ?, 'website', ?, ?, ?) ON CONFLICT (phone) DO NOTHING`,
+    phone, name, b.whatsapp_opt_in ? 1 : 0, b.whatsapp_opt_in ? now : null, now);
+  const customer = (await one<{ id: number }>(db, 'SELECT id FROM customers WHERE phone = ?', phone))!;
 
   const start = `${b.date}T${b.time}`;
   const cancelToken = token();
-  const appt = await run(db, `INSERT INTO appointments (customer_id, staff_id, start_at, end_at, status, channel, cancel_token, created_at) VALUES (?, ?, ?, ?, 'booked', 'website', ?, ?)`,
-    customer.id, staffId, start, addMinutes(start, duration), cancelToken, now);
+  // Counted inside the insert, so bookings sent at the same moment cannot slip past the limit.
+  const appt = await run(db, `INSERT INTO appointments (customer_id, staff_id, start_at, end_at, status, channel, cancel_token, created_at)
+    SELECT ?, ?, ?, ?, 'booked', 'website', ?, ?
+    WHERE (SELECT COUNT(*) FROM appointments WHERE customer_id = ? AND channel = 'website' AND status = 'booked' AND start_at >= ?) < ?`,
+    customer.id, staffId, start, addMinutes(start, duration), cancelToken, now, customer.id, now, MAX_OPEN_PER_PHONE);
+  if (!appt.meta.changes) throw new HttpError(409, `This number already has ${MAX_OPEN_PER_PHONE} upcoming bookings. Please call the salon to add more.`);
   const apptId = appt.meta.last_row_id as number;
   for (const r of rows) await run(db, 'INSERT INTO appointment_items (appointment_id, service_id, duration_min, price) VALUES (?, ?, ?, ?)', apptId, r.id, r.duration_min, r.price);
 
@@ -80,10 +97,11 @@ pub.post('/bookings', async c => {
   return c.json({ id: apptId, cancel_token: cancelToken, start_at: start, staff_id: staffId });
 });
 
+// No customer name here: whoever booked may have typed someone else's number.
 pub.get('/bookings/:token', async c => {
   const a = await one<any>(c.env.DB,
-    `SELECT a.id, a.start_at, a.end_at, a.status, s.name AS stylist, cu.name AS customer
-     FROM appointments a JOIN staff s ON s.id = a.staff_id JOIN customers cu ON cu.id = a.customer_id WHERE a.cancel_token = ?`, c.req.param('token'));
+    `SELECT a.id, a.start_at, a.end_at, a.status, s.name AS stylist
+     FROM appointments a JOIN staff s ON s.id = a.staff_id WHERE a.cancel_token = ?`, c.req.param('token'));
   if (!a) throw new HttpError(404, 'Booking not found');
   a.services = await all(c.env.DB, 'SELECT sv.name, ai.price FROM appointment_items ai JOIN services sv ON sv.id = ai.service_id WHERE ai.appointment_id = ?', a.id);
   const s = await getSettings(c.env.DB);

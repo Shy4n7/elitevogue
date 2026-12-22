@@ -87,6 +87,17 @@ npm run db:seed:remote -w api    # loads the 113 services and demo data (run onc
 
 After that, every update is just `npm run deploy`. The live address is https://elitevogue.shyanpaul7.workers.dev. Updating the counter means `git pull` and `npm run build -w apps/counter` on the salon PC.
 
+### Bot check on the booking form (Turnstile)
+
+Bookings are limited to 8 tries a minute per address and 3 upcoming website bookings per mobile number. To add Cloudflare's bot check as well:
+
+1. Cloudflare dashboard, Turnstile, Add widget. Mode: Managed. Hostnames: `elitevogue.shyanpaul7.workers.dev` (and `elitevogue.in` once it is in use).
+2. Put the site key in `TURNSTILE_SITE_KEY` in `api/wrangler.toml`. If the address changes, add it to `TURNSTILE_HOSTNAMES` too.
+3. In `api`: `npx wrangler secret put TURNSTILE_SECRET` and paste the secret key. Never put it in the repo.
+4. `npm run deploy`, then make one test booking.
+
+The website cannot turn on WhatsApp for a customer already on file, because anyone can type any number. Staff do that at the counter.
+
 Before real customers use it:
 
 - Load the real services without the demo customers and bills, and point `elitevogue.in` at the Worker.

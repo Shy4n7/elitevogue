@@ -15,7 +15,7 @@ export const mediaUrl = (key?: string | null) => (key ? `${BASE}/media/${key}` :
 
 export type Service = { id: number; category: string; name: string; for_whom: 'Men' | 'Women' | 'All'; price: number; price_type: 'Fixed' | 'From'; duration_min: number };
 export type Stylist = { id: number; name: string; role: string | null; photo_key: string | null };
-export type Info = { shop_name: string; shop_short: string; address: string; phone: string; whatsapp: string; maps_url: string; open: string; close: string; booking_window_days: number; special_days: { date: string; closed: number; open: string | null; close: string | null; note: string | null }[] };
+export type Info = { shop_name: string; shop_short: string; address: string; phone: string; whatsapp: string; maps_url: string; open: string; close: string; booking_window_days: number; turnstile_site_key?: string | null; special_days: { date: string; closed: number; open: string | null; close: string | null; note: string | null }[] };
 
 export const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 export const priceLabel = (s: Pick<Service, 'price' | 'price_type'>) => (s.price_type === 'From' ? `from ${rupees(s.price)}` : rupees(s.price));

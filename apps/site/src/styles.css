@@ -225,3 +225,5 @@ p { margin: 0 0 1em; }
 
 .book h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); }
 .book .btn + p, .confirm-row + p { margin-top: 24px; }
+
+.human-check { min-height: 65px; }
