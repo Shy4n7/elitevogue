@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, priceLabel, rupees, time12, dayParts, type Service, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
+import { HumanCheck } from '../HumanCheck';
 
 // Book on chat: the same booking as the price list, asked one question at a time like a WhatsApp chat.
 type Who = 'Men' | 'Women' | 'Kids';
@@ -10,7 +11,8 @@ type Day = { date: string; open: boolean };
 type Slot = { time: string; staff_ids: number[] };
 
 export function Chat() {
-  const { services } = useSelection();
+  const { services, info } = useSelection();
+  const siteKey = info?.turnstile_site_key;
   const navigate = useNavigate();
   const [stylists, setStylists] = useState<Stylist[]>([]);
   const [days, setDays] = useState<Day[]>([]);
@@ -27,6 +29,8 @@ export function Chat() {
   const [optIn, setOptIn] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [humanToken, setHumanToken] = useState('');
+  const [checkRound, setCheckRound] = useState(0);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -59,16 +63,18 @@ export function Chat() {
   async function confirm(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (siteKey && !humanToken) return setError('Please wait for the check above to finish, then book.');
     setSaving(true);
     try {
       const r = await api<{ cancel_token: string }>('/bookings', {
         method: 'POST',
-        body: { name, phone, service_ids: picked.map(s => s.id), staff_id: staff, date, time, whatsapp_opt_in: optIn },
+        body: { name, phone, service_ids: picked.map(s => s.id), staff_id: staff, date, time, whatsapp_opt_in: optIn, turnstile_token: humanToken },
       });
       navigate(`/booking/${r.cancel_token}`, { state: { justBooked: true } });
     } catch (err) {
       setError((err as Error).message);
       setSaving(false);
+      setCheckRound(n => n + 1); // a token works once, so another try needs a new one
     }
   }
 
@@ -118,6 +124,7 @@ export function Chat() {
             <form onSubmit={confirm}>
               <input aria-label="Your name" placeholder="Your name" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required minLength={2} />
               <input aria-label="Mobile number" placeholder="Mobile number, 10 digits" value={phone} onChange={e => setPhone(e.target.value)} inputMode="numeric" autoComplete="tel-national" required />
+              {siteKey && <HumanCheck key={checkRound} siteKey={siteKey} onToken={setHumanToken} />}
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-gold btn-wide" disabled={saving}>{saving ? 'Booking...' : `Book ${time12(time)}, ${dayLabel}`}</button>
               <label className="muted small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={optIn} onChange={e => setOptIn(e.target.checked)} /> Send my confirmation and reminders on WhatsApp</label>

@@ -3,12 +3,13 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, mediaUrl, initials, priceLabel, rupees, time12, dayParts, type Stylist } from '../api';
 import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
+import { HumanCheck } from '../HumanCheck';
 
 type Day = { date: string; open: boolean };
 type SlotResult = { slots: { time: string; staff_ids: number[] }[]; duration: number; closed?: string };
 
 export function Book() {
-  const { chosen, picked, toggle, total, hasFrom, clear } = useSelection();
+  const { chosen, picked, toggle, total, hasFrom, clear, info } = useSelection();
   const navigate = useNavigate();
   const { state } = useLocation() as { state?: { staff?: number } };
   const [stylists, setStylists] = useState<Stylist[]>([]);
@@ -22,6 +23,9 @@ export function Book() {
   const [optIn, setOptIn] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const siteKey = info?.turnstile_site_key;
+  const [humanToken, setHumanToken] = useState('');
+  const [checkRound, setCheckRound] = useState(0);
 
   useEffect(() => {
     api<Stylist[]>('/staff').then(setStylists).catch(() => setStylists([]));
@@ -45,17 +49,19 @@ export function Book() {
     e.preventDefault();
     setError('');
     if (!time) return setError('Pick a time first.');
+    if (siteKey && !humanToken) return setError('Please wait for the check above to finish, then book.');
     setSaving(true);
     try {
       const r = await api<{ cancel_token: string }>('/bookings', {
         method: 'POST',
-        body: { name, phone, service_ids: picked, staff_id: staff, date, time, whatsapp_opt_in: optIn },
+        body: { name, phone, service_ids: picked, staff_id: staff, date, time, whatsapp_opt_in: optIn, turnstile_token: humanToken },
       });
       clear();
       navigate(`/booking/${r.cancel_token}`, { state: { justBooked: true } });
     } catch (err) {
       setError((err as Error).message);
       setSaving(false);
+      setCheckRound(n => n + 1); // a token works once, so another try needs a new one
     }
   }
 
@@ -158,6 +164,7 @@ export function Book() {
                 <input type="checkbox" checked={optIn} onChange={e => setOptIn(e.target.checked)} />
                 Send my booking confirmation, reminders and bills on WhatsApp
               </label>
+              {siteKey && <HumanCheck key={checkRound} siteKey={siteKey} onToken={setHumanToken} />}
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-gold btn-wide" disabled={saving || !time}>
                 {saving ? 'Booking...' : time ? `Book ${time12(time)}${date ? `, ${dayParts(date).dow} ${dayParts(date).day} ${dayParts(date).month}` : ''}` : 'Pick a time to book'}

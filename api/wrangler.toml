@@ -22,6 +22,17 @@ WHATSAPP_MODE = "mock"
 # Public website address used in WhatsApp cancel links.
 SITE_URL = "https://elitevogue.shyanpaul7.workers.dev"
 
+# Turnstile on the booking form. Off until TURNSTILE_SITE_KEY is filled in here and TURNSTILE_SECRET is set as a secret (see README).
+TURNSTILE_SITE_KEY = ""
+# Addresses the booking page is served from. Add elitevogue.in here once it points at this Worker.
+TURNSTILE_HOSTNAMES = "elitevogue.shyanpaul7.workers.dev"
+
+# Booking tries allowed per visitor address per minute.
+[[ratelimits]]
+name = "BOOKING_LIMIT"
+namespace_id = "7001"
+simple = { limit = 8, period = 60 }
+
 [triggers]
 crons = ["*/15 * * * *"]
 

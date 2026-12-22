@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, rupees, time12, dayParts } from '../api';
+import { useSelection } from '../selection';
 import { Header, Footer } from '../parts';
+import { HumanCheck } from '../HumanCheck';
 
 // One-tap re-book: opened from the link in a WhatsApp message. Offers the same services with the same stylist.
-type Visit = { customer: string; stylist: string; stylist_id: number; services: { id: number; name: string; price: number }[]; days_ago: number };
+type Visit = { stylist: string; stylist_id: number; services: { id: number; name: string; price: number }[]; days_ago: number };
 type Day = { date: string; open: boolean };
 type Pick = { date: string; time: string };
 
@@ -16,6 +18,9 @@ export function Again() {
   const [options, setOptions] = useState<Pick[] | null>(null);
   const [pick, setPick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const siteKey = useSelection().info?.turnstile_site_key;
+  const [humanToken, setHumanToken] = useState('');
+  const [checkRound, setCheckRound] = useState(0);
 
   useEffect(() => { api<Visit>(`/again/${token}`).then(setV).catch(e => setError(e.message)); }, [token]);
 
@@ -42,14 +47,16 @@ export function Again() {
 
   async function book() {
     if (!options?.[pick]) return;
+    if (siteKey && !humanToken) return setError('Please wait for the check above to finish, then book.');
     setSaving(true);
     setError('');
     try {
-      const r = await api<{ cancel_token: string }>(`/again/${token}`, { method: 'POST', body: { ...options[pick], staff_id: v!.stylist_id } });
+      const r = await api<{ cancel_token: string }>(`/again/${token}`, { method: 'POST', body: { ...options[pick], staff_id: v!.stylist_id, turnstile_token: humanToken } });
       navigate(`/booking/${r.cancel_token}`, { state: { justBooked: true } });
     } catch (e) {
       setError((e as Error).message);
       setSaving(false);
+      setCheckRound(n => n + 1); // a token works once, so another try needs a new one
     }
   }
 
@@ -63,7 +70,7 @@ export function Again() {
         {!v && error && <><h1>Book again</h1><p className="error">{error}</p><p><Link className="btn btn-gold" to="/">See the price list</Link></p></>}
         {v && (
           <>
-            <h1>Welcome back, {v.customer}</h1>
+            <h1>Welcome back</h1>
             <section className="card">
               <p className="muted small">Last visit, {v.days_ago} days ago</p>
               <h2>{v.services.map(s => s.name).join(' and ')}</h2>
@@ -79,6 +86,7 @@ export function Again() {
                     <button key={`${p.date}${p.time}`} role="radio" aria-checked={pick === i} className={pick === i ? 'on' : ''} onClick={() => setPick(i)}>{l.day}<br />{l.time}</button>
                   ); })}
                 </div>
+                {siteKey && <HumanCheck key={checkRound} siteKey={siteKey} onToken={setHumanToken} />}
                 {error && <p className="error" role="alert">{error}</p>}
                 <button className="btn btn-gold btn-wide" onClick={book} disabled={saving}>{saving ? 'Booking...' : `Book ${time12(options[pick].time)} with ${v.stylist}`}</button>
               </>

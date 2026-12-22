@@ -4,7 +4,7 @@ import { api, rupees, longDate, time12 } from '../api';
 import { Header, Footer } from '../parts';
 
 type BookingDetail = {
-  start_at: string; end_at: string; status: string; stylist: string; customer: string;
+  start_at: string; end_at: string; status: string; stylist: string;
   services: { name: string; price: number }[]; can_cancel: boolean; cancel_before_min: number;
 };
 
@@ -38,7 +38,7 @@ export function Booking() {
         {b && (
           <>
             <h1>{b.status === 'cancelled' ? 'Booking cancelled' : state?.justBooked ? 'You are booked' : 'Your booking'}</h1>
-            {b.status === 'booked' && state?.justBooked && <p>We have sent the details to your WhatsApp. See you soon.</p>}
+            {b.status === 'booked' && state?.justBooked && <p>See you soon. Keep this page's link to check or cancel your visit. If you get WhatsApp messages from us, the details are on their way there too.</p>}
             <dl className="booking-card">
               <dt>When</dt>
               <dd>{longDate(b.start_at)} to {time12(b.end_at.slice(11, 16))}</dd>

@@ -355,3 +355,5 @@ p { margin: 0 0 1em; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .intro { display: none; }
 }
+
+.human-check { min-height: 65px; }

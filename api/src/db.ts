@@ -7,6 +7,10 @@ export type Env = {
   COUNTER_KEY?: string;
   WHATSAPP_TOKEN?: string;
   WHATSAPP_PHONE_ID?: string;
+  BOOKING_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  TURNSTILE_HOSTNAMES?: string;
 };
 
 export async function all<T = Record<string, any>>(db: D1Database, sql: string, ...params: unknown[]): Promise<T[]> {
